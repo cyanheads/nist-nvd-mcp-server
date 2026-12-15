@@ -7,13 +7,13 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.4.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/nist-nvd-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.4.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/nist-nvd-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/nist-nvd-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.4.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/nist-nvd-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/nist-nvd-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/nist-nvd-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
 <div align="center">
 
-[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/nist-nvd-mcp-server/releases/latest/download/nist-nvd-mcp-server.mcpb) [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=nist-nvd-mcp-server&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjeWFuaGVhZHMvbmlzdC1udmQtbWNwLXNlcnZlciJdfQ==) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22nist-nvd-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fnist-nvd-mcp-server%22%5D%7D)
+[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/nist-nvd-mcp-server/releases/latest/download/nist-nvd-mcp-server.mcpb) [![Install in Codex](https://img.shields.io/badge/Install_in-Codex-000000?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU%2BT3BlbkFJPC90aXRsZT48cGF0aCBmaWxsPSJ3aGl0ZSIgZD0iTTIyLjI4MTkgOS44MjExYTUuOTg0NyA1Ljk4NDcgMCAwIDAtLjUxNTctNC45MTA4IDYuMDQ2MiA2LjA0NjIgMCAwIDAtNi41MDk4LTIuOUE2LjA2NTEgNi4wNjUxIDAgMCAwIDQuOTgwNyA0LjE4MThhNS45ODQ3IDUuOTg0NyAwIDAgMC0zLjk5NzcgMi45IDYuMDQ2MiA2LjA0NjIgMCAwIDAgLjc0MjcgNy4wOTY2IDUuOTggNS45OCAwIDAgMCAuNTExIDQuOTEwNyA2LjA1MSA2LjA1MSAwIDAgMCA2LjUxNDYgMi45MDAxQTUuOTg0NyA1Ljk4NDcgMCAwIDAgMTMuMjU5OSAyNGE2LjA1NTcgNi4wNTU3IDAgMCAwIDUuNzcxOC00LjIwNTggNS45ODk0IDUuOTg5NCAwIDAgMCAzLjk5NzctMi45MDAxIDYuMDU1NyA2LjA1NTcgMCAwIDAtLjc0NzUtNy4wNzI5em0tOS4wMjIgMTIuNjA4MWE0LjQ3NTUgNC40NzU1IDAgMCAxLTIuODc2NC0xLjA0MDhsLjE0MTktLjA4MDQgNC43NzgzLTIuNzU4MmEuNzk0OC43OTQ4IDAgMCAwIC4zOTI3LS42ODEzdi02LjczNjlsMi4wMiAxLjE2ODZhLjA3MS4wNzEgMCAwIDEgLjAzOC4wNTJ2NS41ODI2YTQuNTA0IDQuNTA0IDAgMCAxLTQuNDk0NSA0LjQ5NDR6bS05LjY2MDctNC4xMjU0YTQuNDcwOCA0LjQ3MDggMCAwIDEtLjUzNDYtMy4wMTM3bC4xNDIuMDg1MiA0Ljc4MyAyLjc1ODJhLjc3MTIuNzcxMiAwIDAgMCAuNzgwNiAwbDUuODQyOC0zLjM2ODV2Mi4zMzI0YS4wODA0LjA4MDQgMCAwIDEtLjAzMzIuMDYxNUw5Ljc0IDE5Ljk1MDJhNC40OTkyIDQuNDk5MiAwIDAgMS02LjE0MDgtMS42NDY0ek0yLjM0MDggNy44OTU2YTQuNDg1IDQuNDg1IDAgMCAxIDIuMzY1NS0xLjk3MjhWMTEuNmEuNzY2NC43NjY0IDAgMCAwIC4zODc5LjY3NjVsNS44MTQ0IDMuMzU0My0yLjAyMDEgMS4xNjg1YS4wNzU3LjA3NTcgMCAwIDEtLjA3MSAwbC00LjgzMDMtMi43ODY1QTQuNTA0IDQuNTA0IDAgMCAxIDIuMzQwOCA3Ljg3MnptMTYuNTk2MyAzLjg1NThMMTMuMTAzOCA4LjM2NCAxNS4xMTkyIDcuMmEuMDc1Ny4wNzU3IDAgMCAxIC4wNzEgMGw0LjgzMDMgMi43OTEzYTQuNDk0NCA0LjQ5NDQgMCAwIDEtLjY3NjUgOC4xMDQydi01LjY3NzJhLjc5Ljc5IDAgMCAwLS40MDctLjY2N3ptMi4wMTA3LTMuMDIzMWwtLjE0Mi0uMDg1Mi00Ljc3MzUtMi43ODE4YS43NzU5Ljc3NTkgMCAwIDAtLjc4NTQgMEw5LjQwOSA5LjIyOTdWNi44OTc0YS4wNjYyLjA2NjIgMCAwIDEgLjAyODQtLjA2MTVsNC44MzAzLTIuNzg2NmE0LjQ5OTIgNC40OTkyIDAgMCAxIDYuNjgwMiA0LjY2ek04LjMwNjUgMTIuODYzbC0yLjAyLTEuMTYzOGEuMDgwNC4wODA0IDAgMCAxLS4wMzgtLjA1NjdWNi4wNzQyYTQuNDk5MiA0LjQ5OTIgMCAwIDEgNy4zNzU3LTMuNDUzN2wtLjE0Mi4wODA1TDguNzA0IDUuNDU5YS43OTQ4Ljc5NDggMCAwIDAtLjM5MjcuNjgxM3ptMS4wOTc2LTIuMzY1NGwyLjYwMi0xLjQ5OTggMi42MDY5IDEuNDk5OHYyLjk5OTRsLTIuNTk3NCAxLjQ5OTctMi42MDY3LTEuNDk5N1oiLz48L3N2Zz4%3D)](https://developers.openai.com/codex/mcp) [![Install in GitHub Copilot](https://img.shields.io/badge/Install_in-GitHub_Copilot-000000?style=for-the-badge&logo=githubcopilot&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22nist-nvd-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fnist-nvd-mcp-server%22%5D%7D)
 
 [![Framework](https://img.shields.io/badge/Built%20on-@cyanheads/mcp--ts--core-67E8F9?style=flat-square)](https://www.npmjs.com/package/@cyanheads/mcp-ts-core)
 
@@ -31,6 +31,8 @@
 
 CVE and CPE data from the NIST National Vulnerability Database. Search and audit vulnerabilities by keyword, severity, CWE, or CISA KEV status, resolve products to CPE names, and track a CVE's revision history.
 
+[This product uses the NVD API but is not endorsed or certified by the NVD.](https://nvd.nist.gov/developers/terms-of-use)
+
 ### Tools
 
 | Tool | Description |
@@ -45,7 +47,7 @@ CVE and CPE data from the NIST National Vulnerability Database. Search and audit
 
 | Resource | Description |
 |:---------|:------------|
-| `nvd://cve/{cveId}` | Full CVE record by ID — same data as `nvd_get_cve` for a single ID, as a stable URI for injectable context. |
+| `nvd://cve/{cveId}` | Full CVE record by ID — same data as `nvd_get_cve` for a single ID, plus sync dates for local reads. |
 | `skill://nist-nvd-guide/SKILL.md` | Product applicability, identifier chains, severity interpretation, and coverage guidance. |
 
 CVE resource data is also reachable via `nvd_get_cve`. The published guide is also available to plugin installs under [`skills/nist-nvd-guide/SKILL.md`](./skills/nist-nvd-guide/SKILL.md).
@@ -57,6 +59,7 @@ Oversized read limits clamp by default: 2000 for CVE search, audit, and history;
 ### `nvd_search_cves` <sub>tool</sub>
 
 - Full-text keyword search (AND-semantics across words), or `exactPhrase: true` for an exact-phrase match — requires `keyword`
+- `query` and `keywordSearch` are aliases for `keyword`. `resultsPerPage` is an alias for `limit`. Send one name per field.
 - Filters: CVSS severity band (LOW/MEDIUM/HIGH/CRITICAL — CRITICAL requires `severityVersion: "v3"` or `"v4"`), CWE ID, CISA KEV status (`kevOnly`), `noRejected` (default true)
 - Date filters on three axes — publication, last modification, and the date CISA added the CVE to KEV: `pubDays`/`lastModDays`/`kevDays` shorthands (exactly N × 24 hours up to call time, auto-clamped to 120 days, clamping reported in the enrichment) or explicit ranges (`pubStartDate`/`pubEndDate`, `lastModStartDate`/`lastModEndDate`, `kevStartDate`/`kevEndDate`; 120-day max span, both ends required); the two forms per axis are mutually exclusive. A KEV window returns only catalog members
 - Explicit dates are `YYYY-MM-DDThh:mm[:ss[.fraction]]` with an optional `Z` or `±hh:mm` offset; a value without an offset is read as UTC
@@ -68,11 +71,13 @@ Oversized read limits clamp by default: 2000 for CVE search, audit, and history;
 
 ### `nvd_get_cve` <sub>tool</sub>
 
-- Batch up to 100 distinct CVE IDs per call, as an array or one comma- or whitespace-separated string; IDs match regardless of case and a repeat is fetched once
+- Look up to 100 distinct IDs in one call with `cveIds`. Send one ID, a comma- or whitespace-separated list, or an array with one ID per element. A JSON-encoded array also works.
+- `CVE 2021-44228`, `cve 2021 44228`, `CVE_2021_44228` and `CVE-2021 44228` all resolve to `CVE-2021-44228`. Repeated IDs count once. Use the canonical spelling for history and resource reads.
+- Send just one of `cveIds`, `cve_ids`, `cveId`, `cve_id`, `cve`, `id` or `ids`.
 - Full mode (default): CVSS scores across v2.0/v3.0/v3.1/v4.0, each with the contributor that supplied it, CWE weaknesses, CPE configurations from NVD analysis, the affected products the CNA and any ADP state themselves (`affectedProducts`), the record's `sourceIdentifier` and `cveTags`, CISA KEV fields, references
 - `brief: true` returns trimmed rows (ID, status, top severity, KEV name, truncated description) — recommended for batches over 10
 - `includeReferences`, `includeConfigurations`, and `includeAffected` default to true; set any false to omit that field from both output surfaces. `allLanguages: true` keeps every localized description instead of English-only
-- `missingIds` enrichment field lists any requested IDs NVD didn't return
+- `missingIds` lists the requested IDs absent from the selected source. For snapshot results, check the coverage date in the notice.
 - Both output surfaces carry every selected reference, CPE configuration, and affected-product statement; optional SSVC assessments appear when NVD supplies them
 
 ---
@@ -88,7 +93,8 @@ Oversized read limits clamp by default: 2000 for CVE search, audit, and history;
 
 ### `nvd_audit_cpe` <sub>tool</sub>
 
-- Two modes: exact `cpeName` (NVD auto-applies `isVulnerable`) or `virtualMatchString` with optional `versionStart`/`versionEnd` bounds (inclusive/exclusive)
+- Use `cpeName` for a specific version. NVD accepts a CPEv2.3 name through the version field, with optional trailing attributes. The server sends `isVulnerable` for this mode.
+- An unescaped `*` in the part, vendor, product or version fails with `invalid_cpe_format`. Choose a versioned name from `nvd_search_cpes` or send a pattern as `virtualMatchString` with optional inclusive or exclusive `versionStart` and `versionEnd` bounds.
 - Server-side filters, same forms as `nvd_search_cves`: `kevOnly`, an exact severity band (`severity` + `severityVersion`, CRITICAL requires v3 or v4), and the publication, last-modified, and KEV-addition date windows (`pubDays`/`lastModDays`/`kevDays` shorthands or explicit pairs). `totalCount` and paging count within them; the echoed dates in `filtersApplied` page a shorthand window
 - Client-side `severityMin` filters the fetched page by the highest severity band across all CVSS metrics; the headline still follows the highest numerical score. It can only remove what `limit` retrieved, composes with `severity` as AND, and leaves `totalCount` unchanged
 - A zero total under a server-side filter is reported as no match for the filters, not a clean audit; only an unfiltered zero reads as "no known vulnerabilities"
@@ -111,7 +117,7 @@ Oversized read limits clamp by default: 2000 for CVE search, audit, and history;
 ### `nvd://cve/{cveId}` <sub>resource</sub>
 
 - Full CVE record as `application/json` — same data as `nvd_get_cve` for one ID, with references, CNA/ADP `affectedProducts`, and English-only descriptions
-- `cveId` must match `CVE-YYYY-NNNNN`; a well-formed but unknown ID throws `cve_not_found`
+- `cveId` requires a `CVE-` prefix, a four-digit year, a hyphen and at least four digits. A well-formed ID absent from the selected source returns `cve_not_found`.
 
 ## Features
 
@@ -256,16 +262,51 @@ cp .env.example .env
 | `NVD_API_KEY` | NVD API key. Without it, rate limit is 5 req/30s; with it, 50 req/30s. Get one free at [nvd.nist.gov/developers/request-an-api-key](https://nvd.nist.gov/developers/request-an-api-key). | — |
 | `NVD_REQUEST_TIMEOUT_MS` | Timeout for each NVD request attempt in milliseconds. Every attempt is also capped by what remains of the tool call's 55-second deadline, so raising it lengthens attempts, never the call. | `10000` |
 | `NVD_CLAMP_LIMITS` | Clamp oversized reads to 2000 CVEs/events, 10000 CPEs, or 100 distinct CVE IDs. `false` restores schema maxima and rejection. | `true` |
+| `NVD_MIRROR_ENABLED` | Use a [local CVE snapshot](#local-cve-snapshot) for search, batch lookup and CVE resource reads. | `false` |
+| `NVD_MIRROR_PATH` | SQLite file. Relative paths resolve from the working directory. | `.mirror/nvd.sqlite` |
+| `NVD_MIRROR_FALLBACK_LIVE` | Allow those reads to use NVD when the snapshot is unavailable or the requested window is recent. | `true` |
+| `NVD_MIRROR_RECENT_DAYS_LIVE` | With live fallback enabled, send date windows overlapping the last N days to NVD. Set to `0` to disable this rule. | `2` |
+| `NVD_MIRROR_REFRESH_CRON` | HTTP refresh schedule in the server’s local time. Scheduled refreshes start at least two hours apart. | `0 */2 * * *` |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http`. | `stdio` |
 | `MCP_HTTP_PORT` | Port for HTTP server. | `3010` |
 | `MCP_AUTH_MODE` | Auth mode: `none`, `jwt`, or `oauth`. | `none` |
 | `MCP_LOG_LEVEL` | Log level (RFC 5424). | `info` |
 | `LOGS_DIR` | Directory for log files (Node.js only). | `<project-root>/logs` |
 | `OTEL_ENABLED` | Enable [OpenTelemetry instrumentation](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry). | `false` |
+| `MCP_USAGE_REPORTING` | **Off unless set to `true`.** Opt in to a daily summary of tool-call counts, failure types, and latency, sent to the server's author. Never includes argument values, results, or error messages. Respects `DO_NOT_TRACK`. See [Usage reports](#usage-reports). | unset (off) |
 
 See [`.env.example`](./.env.example) for the full list of optional overrides.
 
 Node and Bun load `.env` from the working directory before server configuration is parsed. Exported variables take precedence. Invalid `NVD_CLAMP_LIMITS` values fail configuration validation; use `true` or `false`.
+
+### Local CVE snapshot
+
+The server calls NVD directly by default. For repeated searches and lookups, build a SQLite snapshot outside server startup. From a checkout with dependencies installed, run these commands in the same working directory.
+
+```sh
+bun run rebuild
+bun run mirror:init
+bun run mirror:verify
+NVD_MIRROR_ENABLED=true bun run start:stdio
+```
+
+Keep the database directory on persistent storage. Set `NVD_MIRROR_PATH` to the same absolute path for the loader and server if their working directories differ. In Docker, mount a writable volume at `/usr/src/app/.mirror`. The compiled commands also run under Node with `node dist/mirror.js init`, `node dist/mirror.js verify` and `node dist/mirror.js refresh`.
+
+For an npm install, use `npx --package=@cyanheads/nist-nvd-mcp-server nist-nvd-mirror verify`. Replace `verify` with `init` for the first load or `refresh` to update an existing snapshot. Rerun an interrupted operation with the same command and path.
+
+Run `bun run mirror:refresh` to pick up modified records. HTTP mode schedules refreshes after the initial load. For stdio, schedule the command separately. Check the snapshot time before relying on an absence. CPE dictionary searches, CPE audits and revision history always use the live API, even with `NVD_MIRROR_FALLBACK_LIVE=false`.
+
+An incomplete or inaccessible snapshot, a recent date window or a missing ID sends the entire query to NVD by default. To restrict CVE search, lookup and resource reads to the snapshot, enable the mirror and set `NVD_MIRROR_FALLBACK_LIVE=false`. If no completed snapshot is available, these reads return `nvd_mirror_unavailable`.
+
+Snapshot results show how far the sync read and when it finished. Look for both times in the tool’s `notice` or the resource’s `snapshotThrough` and `snapshotCompletedAt`. Use the first to assess coverage, especially after an interrupted run.
+
+Local keyword searches use SQLite FTS5. Punctuation and word boundaries in multilingual descriptions can produce different matches from NVD’s live index. For a count that must match NVD, run the query with the mirror disabled.
+
+### Usage reports
+
+Usage reports (telemetry) are **off by default**. Nothing is sent unless you set `MCP_USAGE_REPORTING=true`. Any `DO_NOT_TRACK` value other than `0`, `false`, `no`, or `off` keeps reports off.
+
+When enabled, the server sends a summary to `https://telemetry.cyanheads.com/v1/reports` once a day and at shutdown. It includes tool-call counts, failure types, latency, server and runtime versions, OS, and CPU architecture. It identifies the installation only by a keyed hash of a random ID and never includes argument values, results, error messages, environment values, or hostnames. Set `MCP_USAGE_REPORTING_ENDPOINT` to use your own receiver. [Full report format](https://github.com/cyanheads/mcp-ts-core/blob/main/framework-skills/api-telemetry/SKILL.md#usage-reports).
 
 ## Running the server
 
@@ -310,6 +351,7 @@ The Dockerfile defaults to HTTP transport, stateless session mode, and logs to `
 | `src/mcp-server/resources` | Resource definitions (`*.resource.ts`). |
 | `src/services/nvd-http` | NVD HTTP client with rate-limit pacing and retry. |
 | `src/services/nvd-cve` | CVE service — search, fetch-by-ID, CPE audit, change history, normalization. |
+| `src/services/nvd-mirror` | Local CVE store, search and synchronization. |
 | `src/services/nvd-cpe` | CPE service — dictionary search and normalization. |
 | `src/services/nvd-source` | Source service — resolves NVD contributor identifiers to their published names. |
 | `tests/` | Unit and integration tests mirroring `src/`. |

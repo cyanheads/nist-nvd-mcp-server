@@ -6,9 +6,9 @@
 
 | Name | Description | Key Inputs | Annotations | Errors |
 |:-----|:------------|:-----------|:------------|:-------|
-| `nvd_get_cve` | Fetch one or more CVEs by ID. Returns full details: CVSS scores (all available versions, each with its supplier), CWE weaknesses, affected CPE configurations from NVD analysis, the affected products the CNA and any ADP state themselves, the record's source and tags, CISA KEV fields, SSVC assessments, and references. Up to 100 IDs per call; use `brief` mode for bulk lookups to control output size. | `cveIds` (up to 100 distinct IDs, as an array or one comma- or whitespace-separated string), `brief`, `includeReferences`, `includeConfigurations`, `includeAffected`, `allLanguages` | `readOnlyHint: true`, `idempotentHint: true`, `openWorldHint: false` | `invalid_cve_id_format` (ValidationError), `too_many_cve_ids` (ValidationError), `cve_not_found` (NotFound), `rate_limited` (RateLimited) |
-| `nvd_search_cves` | Search CVEs by keyword, severity, CWE, publication or last-modified date, KEV status, or the date CISA added a CVE to KEV. The primary discovery tool for surveillance and triage workflows. `pubDays`/`lastModDays`/`kevDays` are translated to API date pairs ending at call time; values over 120 are clamped and flagged in the response. | `keyword`, `exactPhrase`, `severity`/`severityVersion`, `cweId`, `pubDays`/`lastModDays`/`kevDays` and their date pairs, `kevOnly`, `noRejected`, `limit`, `offset` | `readOnlyHint: true`, `openWorldHint: false` | `exact_phrase_without_keyword` (ValidationError), `invalid_severity_for_version` (ValidationError), the five date-window reasons (ValidationError), `nvd_request_rejected` (ValidationError), `rate_limited` (RateLimited) |
-| `nvd_audit_cpe` | Find CVEs affecting a specific product and version. Requires a full CPE name (`cpeName`) or a partial match string (`virtualMatchString`) with optional version range bounds. Use `nvd_search_cpes` first to resolve the correct CPE name when it is not known. | `cpeName` OR `virtualMatchString` + `versionStart`/`versionEnd`, `kevOnly`, `severity`/`severityVersion`, `pubDays`/`lastModDays`/`kevDays` and their date pairs, `severityMin`, `includeReferences`, `includeConfigurations`, `includeAffected`, `allLanguages`, `limit`, `offset` | `readOnlyHint: true`, `idempotentHint: true`, `openWorldHint: false` | `missing_cpe_input` (ValidationError), `conflicting_cpe_inputs` (ValidationError), `version_range_without_match_string` (ValidationError), `invalid_cpe_format` (ValidationError), `nvd_request_rejected` (ValidationError), `invalid_severity_for_version` (ValidationError), the five date-window reasons (ValidationError), `rate_limited` (RateLimited) |
+| `nvd_get_cve` | Fetch one or more CVEs by ID. Returns full details: CVSS scores (all available versions, each with its supplier), CWE weaknesses, affected CPE configurations from NVD analysis, the affected products the CNA and any ADP state themselves, the record's source and tags, CISA KEV fields, SSVC assessments, and references. Up to 100 IDs per call; use `brief` mode for bulk lookups to control output size. | `cveIds` (up to 100 distinct IDs, as a native or JSON-encoded array or one comma- or whitespace-separated string), `brief`, `includeReferences`, `includeConfigurations`, `includeAffected`, `allLanguages` | `readOnlyHint: true`, `idempotentHint: true`, `openWorldHint: false` | `invalid_cve_id_format` (ValidationError), `too_many_cve_ids` (ValidationError), `cve_not_found` (NotFound), `nvd_mirror_unavailable` (ServiceUnavailable), `rate_limited` (RateLimited) |
+| `nvd_search_cves` | Search CVEs by keyword, severity, CWE, publication or last-modified date, KEV status, or the date CISA added a CVE to KEV. The primary discovery tool for surveillance and triage workflows. `pubDays`/`lastModDays`/`kevDays` are translated to API date pairs ending at call time; values over 120 are clamped and flagged in the response. | `keyword`, `exactPhrase`, `severity`/`severityVersion`, `cweId`, `pubDays`/`lastModDays`/`kevDays` and their date pairs, `kevOnly`, `noRejected`, `limit`, `offset` | `readOnlyHint: true`, `openWorldHint: false` | `exact_phrase_without_keyword` (ValidationError), `invalid_severity_for_version` (ValidationError), the five date-window reasons (ValidationError), `nvd_request_rejected` (ValidationError), `nvd_mirror_unavailable` (ServiceUnavailable), `rate_limited` (RateLimited) |
+| `nvd_audit_cpe` | Find CVEs affecting a specific product and version. Requires a versioned CPE name (`cpeName`) or a partial match string (`virtualMatchString`) with optional version range bounds. Use `nvd_search_cpes` first to resolve the correct CPE name when it is not known. | `cpeName` OR `virtualMatchString` + `versionStart`/`versionEnd`, `kevOnly`, `severity`/`severityVersion`, `pubDays`/`lastModDays`/`kevDays` and their date pairs, `severityMin`, `includeReferences`, `includeConfigurations`, `includeAffected`, `allLanguages`, `limit`, `offset` | `readOnlyHint: true`, `idempotentHint: true`, `openWorldHint: false` | `missing_cpe_input` (ValidationError), `conflicting_cpe_inputs` (ValidationError), `version_range_without_match_string` (ValidationError), `invalid_cpe_format` (ValidationError), `nvd_request_rejected` (ValidationError), `invalid_severity_for_version` (ValidationError), the five date-window reasons (ValidationError), `rate_limited` (RateLimited) |
 | `nvd_search_cpes` | Search the CPE dictionary by keyword or match string. Used to discover the correct CPE name for a product before calling `nvd_audit_cpe`. Returns cpeName, title, deprecation status. | `keyword`, `cpeMatchString`, `limit`, `offset` | `readOnlyHint: true`, `openWorldHint: false` | `missing_search_input` (ValidationError), `invalid_cpe_format` (ValidationError), `nvd_request_rejected` (ValidationError), `rate_limited` (RateLimited) |
 | `nvd_get_cve_history` | Retrieve the change log for a CVE — score revisions, added references, status transitions. Useful for tracking when a CVE was re-scored or escalated. | `cveId`, `limit`, `offset`, `order` | `readOnlyHint: true`, `idempotentHint: true`, `openWorldHint: false` | `invalid_cve_id_format` (ValidationError), `rate_limited` (RateLimited) |
 
@@ -18,7 +18,7 @@ The five date-window reasons are `mutually_exclusive_params`, `missing_date_pair
 
 | URI Template | Description | Pagination |
 |:-------------|:------------|:-----------|
-| `nvd://cve/{cveId}` | A single CVE record by ID — stable URI for injectable context. Same data as `nvd_get_cve` for a single ID. | None (single record) |
+| `nvd://cve/{cveId}` | A single CVE record by ID — stable URI for injectable context. Same record as `nvd_get_cve` for a single ID, with sync dates on a local read. | None (single record) |
 | `skill://nist-nvd-guide/SKILL.md` | Product applicability, identifier chains, severity interpretation, and coverage guidance. | None (complete guide) |
 
 ### Prompts
@@ -46,7 +46,7 @@ Primary audience: security-focused agents performing risk assessment, dependency
 - CVSS versions in the wild: v2.0 (legacy, NVD stopped generating as of July 2022), v3.0, v3.1, v4.0 — surface all present, don't discard any
 - KEV fields on CVEs (`cisaExploitAdd`, `cisaActionDue`, `cisaRequiredAction`, `cisaVulnerabilityName`) only appear when the CVE is in the CISA catalog; absence means not in KEV, not unknown
 - Pagination: `resultsPerPage` max 2,000 for CVEs, 10,000 for CPEs; `startIndex` for offset; max date range for date-filtered queries is 120 days
-- The `cveId` parameter is deprecated in favor of `cveIds` (comma-separated list, max 100)
+- The upstream CVE API uses `cveIds` (comma-separated list, max 100). The server accepts `cveId` as a lookup alias and sends `cveIds` to NVD.
 - `hasKev`, `isVulnerable`, `hasCertAlerts`, `noRejected`, `keywordExactMatch` are boolean flags sent without a value (not `=true`)
 - Error format: non-OK HTTP status with no body (e.g., 404 for invalid CVE format) vs empty `vulnerabilities: []` array for valid-format CVE that doesn't exist in NVD
 
@@ -56,8 +56,8 @@ Primary audience: security-focused agents performing risk assessment, dependency
 
 | Service | Wraps | Used By |
 |:--------|:------|:--------|
-| `NvdCveService` | NVD CVE API 2.0 + CVE History API | `nvd_get_cve`, `nvd_search_cves`, `nvd_audit_cpe`, `nvd_get_cve_history`, `nvd://cve/{cveId}` resource |
-| `NvdCpeService` | NVD CPE API 2.0 | `nvd_search_cpes`, `nvd_audit_cpe` (for CPE discovery leg) |
+| `NvdCveService` | NVD CVE API 2.0, optional local CVE snapshot and live CVE History API | `nvd_get_cve`, `nvd_search_cves`, `nvd_audit_cpe`, `nvd_get_cve_history`, `nvd://cve/{cveId}` resource |
+| `NvdCpeService` | NVD CPE API 2.0 | `nvd_search_cpes` (callers use it to resolve a name before an audit) |
 | `NvdSourceService` | NVD Source API 2.0 | `NvdCveService`, to resolve every contributor identifier (`weaknesses[].source`, `references[].source`, `cvssScores[].source`, `ssvc[].source`, `sourceIdentifier`, `cveTags[].source`, `affectedProducts[].source`) while normalizing a full record |
 
 All three share a common HTTP layer with rate-limit queuing. A single `NvdHttpClient` handles queue management, API key injection, retry with backoff (every attempt paced through the queue), `Retry-After` header parsing, and the one 55-second deadline that bounds every request a tool call makes. The API services delegate network calls to this client.
@@ -71,10 +71,25 @@ All three share a common HTTP layer with rate-limit queuing. A single `NvdHttpCl
 | `NVD_API_KEY` | No | NIST NVD API key. Without it, rate limit is 5 req/30s. With it, 50 req/30s. Get one free at nvd.nist.gov/developers/request-an-api-key. Strongly recommended for production use. |
 | `NVD_REQUEST_TIMEOUT_MS` | No | Timeout for each NVD request attempt in milliseconds. Default: 10000 (10s). NVD can be slow under load. Every attempt is also capped by what remains of the tool call's 55s deadline, so raising it lengthens attempts, never the call. |
 | `NVD_CLAMP_LIMITS` | No | Default true. Clamp oversized reads to 2000 CVEs/events, 10000 CPEs, or 100 distinct CVE IDs. False restores advertised schema maxima and rejection. |
+| `NVD_MIRROR_ENABLED` | No | Enable local CVE search, lookup and resource reads. Default false. |
+| `NVD_MIRROR_PATH` | No | SQLite file shared by the loader and server. Default `.mirror/nvd.sqlite` under the working directory. |
+| `NVD_MIRROR_REFRESH_CRON` | No | HTTP scheduler in local time. Default `0 */2 * * *`, at least two hours between scheduled starts. |
+| `NVD_MIRROR_FALLBACK_LIVE` | No | Allow live reads for unavailable or recent coverage. Default true. |
+| `NVD_MIRROR_RECENT_DAYS_LIVE` | No | Route windows overlapping the last two days to NVD by default. Zero disables recent-window routing. |
 
 Server configuration loads the working-directory `.env` before parsing on both Node and Bun, preserves exported values, and caches the parsed configuration. Invalid switch values and unreadable env files fail as configuration errors; a missing `.env` is allowed.
 
 ---
+
+## Local CVE snapshot
+
+A response cache cannot answer a new query during an outage. The opt-in mirror stores full CVE records in SQLite and indexes descriptions with FTS5. The local and live paths share the record normalizer and field selectors. The sync stores contributor names separately so a full record can resolve its sources without a second network request.
+
+The loader pages the initial catalog by `startIndex`. NVD returns records in publication order, so the last row of a page need not have the latest modification time. The refresh tracks the greatest observed `lastModified` and reads inclusive windows of at most 120 days. A resume cursor keeps the window bounds and page position together. Replaying a boundary is safe because each CVE ID identifies one row and an older revision cannot replace a newer one.
+
+Search, batch lookup and the CVE resource use a completed snapshot when enabled. By default, an unavailable snapshot, a recent date window or a missing ID sends the whole request to NVD. This keeps every row in a batch on the same source. With fallback disabled, an unavailable snapshot raises `nvd_mirror_unavailable`. An ID absent from a ready snapshot is a miss scoped to that snapshot. CPE dictionary search, CPE audit and history always use the live API.
+
+The scan fixes its upper time bound before reading the first page. Snapshot notices and CVE resources distinguish that bound (`snapshotThrough`) from the wall clock when the last sync finished (`snapshotCompletedAt`). A long or resumed load can finish well after the last window it covers.
 
 ## Implementation Order
 
@@ -130,7 +145,7 @@ The NVD `cveIds` parameter accepts a comma-separated list (max 100), eliminating
 
 CPE strings are arcane (`cpe:2.3:a:apache:http_server:2.4.51:*:*:*:*:*:*:*`). Agents doing dependency audits often don't have the exact CPE. Rather than building product-name-to-CPE resolution inside `nvd_audit_cpe`, this server exposes `nvd_search_cpes` as a first-class tool. This keeps `nvd_audit_cpe` simple and gives agents explicit control over CPE disambiguation — there can be legitimate ambiguity (Apache HTTP Server vs Apache Tomcat vs Apache Struts all appear under `a:apache:*`) that the agent should resolve, not silently pick.
 
-`nvd_audit_cpe` requires either `cpeName` (full CPEv2.3 string, exact) or `virtualMatchString` (partial match pattern with version range params). There is no `product` keyword shortcut. A "top match" silent resolution of an ambiguous product name is the exact problem the separate `nvd_search_cpes` tool was designed to let the agent control — baking it into `nvd_audit_cpe` would silently audit the wrong product when the top CPE hit is ambiguous. Agents that don't have the CPE string call `nvd_search_cpes` first, review the results, and pass the correct `cpeName` to `nvd_audit_cpe`.
+`nvd_audit_cpe` keeps the caller’s mode. `cpeName` accepts an exact name through the version, including names with trailing wildcard attributes. It rejects an unescaped `*` in the part, vendor, product or version before contacting NVD. An escaped colon belongs to the current attribute. A literal `\*` is distinct from a wildcard. Use `virtualMatchString` for partial patterns and optional version ranges. Switching modes automatically would change whether NVD applies `isVulnerable`.
 
 ### KEV is a filter on nvd_search_cves, not a separate tool
 
@@ -168,7 +183,7 @@ Every contributor field on a full record — `weaknesses[].source`, `references[
 
 No sibling field preserves the GUID. The consumer of these records is a language model, for which the identifier is uninterpretable noise, and it stays recoverable from NVD's own dictionary for anyone who needs it. Email-form identifiers are left alone: they already name their contributor, so churning `security@apache.org` into `Apache Software Foundation` would change a familiar value for nothing.
 
-The dictionary comes from `/rest/json/source/2.0` — one page, 529 contributors, growing 55–60 a year since 2024 — fetched live rather than bundled as a snapshot. A snapshot costs no request but silently fails to resolve every contributor onboarded after the build, which is the exact failure the resolution exists to remove; the live fetch costs one request a day (cached, single-flighted so a burst cannot stampede it) and none at all on the surfaces that emit no `source` field — a search, and a `brief: true` fetch, whose trimmed rows drop it. When the dictionary cannot be loaded the identifiers pass through raw and the CVE lookup succeeds unchanged — a CVE query must not start failing because a secondary metadata endpoint is down.
+For live reads the dictionary comes from `/rest/json/source/2.0`. The fetch costs one request a day (cached, single-flighted so a burst cannot stampede it) and none at all on the surfaces that emit no `source` field — a search, and a `brief: true` fetch, whose trimmed rows drop it. When the dictionary cannot be loaded the identifiers pass through raw and the CVE lookup succeeds unchanged — a CVE query must not start failing because a secondary metadata endpoint is down.
 
 Succeeding unchanged is not enough on its own. The load runs inside the calling tool and shares the single pacing queue every NVD request passes through, so on the client's default effort an unreachable `source/2.0` would hold a CVE lookup across every attempt the retry budget allows — each with the full request timeout, plus the backoff between them — with every queued CVE request stuck behind it. The dictionary therefore gets one 20-second attempt with no retry, capped by what remains of the call's deadline, and a five-minute failure TTL, so a sustained outage costs one bounded wait rather than one per call. Only the load's own failure — an NVD error, a network error, its own timeout, or an unusable body — opens the failure window. A load cancelled by its caller, or cut short by the call's deadline, is not remembered as a failure: neither says anything about whether NVD can serve the dictionary, so the cache stays as it was and the next call tries again. A call waiting on another call's in-flight load stops at its own deadline or cancellation, never the opener's, and proceeds with the names already cached.
 
@@ -204,7 +219,11 @@ The tool description documents this explicitly so agents make the tradeoff delib
 
 With `NVD_CLAMP_LIMITS=true` (default), paged requests above the NVD limit process 2000 CVEs/events or 10000 CPEs, and batch lookup processes the first 100 distinct IDs. Clamped calls carry optional `requestedLimit`, `effectiveLimit`, and a notice on both surfaces, log once, and increment a counter with bounded tool-name labels. Unclamped calls add no clamp fields. The false setting restores advertised maxima and rejection. Zero, negative, and fractional page limits always fail.
 
-Batch lookup splits a string `cveIds` on commas and whitespace, matches IDs regardless of case, deduplicates them (first occurrence kept), and validates every ID before selecting the prefix, so the cap counts distinct IDs. `unprocessedIds` holds normalized IDs after that prefix; `missingIds` holds attempted IDs NVD did not return, each once. `requested` counts the processed prefix and `requestedLimit` the distinct IDs. This preserves upstream request bounds while allowing a caller to continue explicitly. With `NVD_CLAMP_LIMITS=false`, an array is held to 100 elements by its schema, and a string naming more than 100 distinct IDs fails `too_many_cve_ids` before any request, because its count is known only after the split.
+Batch lookup recognizes complete IDs before splitting a list on commas or whitespace. It never joins pieces across a comma. It validates each ID, uppercases it and keeps the first occurrence before selecting the first 100 distinct IDs. `unprocessedIds` lists normalized IDs after that prefix. `missingIds` covers attempted IDs absent from the selected source. `requested` counts the processed prefix and `requestedLimit` the distinct IDs when clamped. With `NVD_CLAMP_LIMITS=false`, a native or JSON-encoded array can contain at most 100 elements. A delimited string naming more than 100 distinct IDs fails `too_many_cve_ids` before any request.
+
+### Input aliases
+
+`tools/list` advertises the canonical keys. `nvd_get_cve` accepts `cveId`, `cve_id`, `cve`, `id`, `ids` and `cve_ids` for `cveIds`. `nvd_search_cves` accepts `query` and `keywordSearch` for `keyword`, and `resultsPerPage` for `limit`. Sending two names for one field fails with `invalid_arguments` before I/O, even if the values agree.
 
 ### nvd_search_cves date convenience params
 
@@ -255,7 +274,7 @@ That 404 covers two unrelated faults, and only the `message` header separates th
 | `cveIds` | comma-separated string | Up to 100 CVE IDs; replaces deprecated `cveId` |
 | `keywordSearch` | string | AND-semantics across words; wildcard suffix implicit |
 | `keywordExactMatch` | flag (no value) | Only with `keywordSearch`; phrase-exact |
-| `cpeName` | string | Full CPEv2.3 name; must include part/vendor/product/version |
+| `cpeName` | string | CPEv2.3 name through part, vendor, product and version. Unescaped `*` is allowed only in subsequent fields. |
 | `virtualMatchString` | string | Partial CPE match string; use with version range params |
 | `versionStart` / `versionStartType` | string / `including`\|`excluding` | With `virtualMatchString` |
 | `versionEnd` / `versionEndType` | string / `including`\|`excluding` | With `virtualMatchString` |
@@ -299,7 +318,7 @@ Present only when the CVE appears in the CISA KEV catalog:
 **Description:** Fetch one or more CVEs by ID. Returns CVSS scores across all available versions with who supplied each, CWE weaknesses, affected CPE configurations from NVD analysis, the affected products the CNA and any ADP state themselves, the record's source and tags, CISA KEV fields, current SSVC assessments, and (optionally) references. Up to 100 distinct CVE IDs per call. Use `brief: true` for bulk lookups — full records for 100 CVEs can exceed 1MB.
 
 **Input:**
-- `cveIds: string | string[]` — one CVE ID, a comma- or whitespace-separated string of IDs (split on `/[\s,]+/`, empty pieces dropped), or an array (elements are never split) of up to 100 distinct IDs (e.g., `"CVE-2021-44228"`, `"CVE-2021-44228,CVE-2022-0001"`, or `["CVE-2021-44228", "CVE-2022-0001"]`). IDs match regardless of case and each distinct ID is fetched once. A malformed piece of a joined string fails `invalid_cve_id_format` quoting that piece alone.
+- `cveIds: string | string[]` — one ID, a comma- or whitespace-separated list, or a nonempty array of strings (native or JSON-encoded). Each element names one ID. Batch lookup accepts `CVE 2021-44228`, `cve 2021 44228`, `CVE_2021_44228` and `CVE-2021 44228` as `CVE-2021-44228`. A malformed ID fails `invalid_cve_id_format` and names the offending piece. History and the resource require canonical separators.
 - `brief?: boolean` — default `false`. When `true`, returns trimmed records (ID, status, top CVSS score, KEV name, published date, truncated description) instead of full detail. Recommended for batches of more than 10.
 - `includeReferences?: boolean` — default `true`. Set to `false` to omit the references array and reduce response size.
 - `includeConfigurations?: boolean` — default `true`. Set to `false` to omit configuration nodes from both surfaces.
@@ -318,7 +337,8 @@ Present only when the CVE appears in the CISA KEV catalog:
 **Enrichment:** this tool looks up specific IDs rather than paging a result set, so it carries no pagination fields.
 - `requested: number` — how many distinct CVE IDs the processed prefix contains
 - `returned: number` — how many records came back
-- `missingIds?: string[]` — requested IDs NVD held no record for; absent when every ID matched
+- `missingIds?: string[]` — requested IDs absent from the selected source. Omitted when every ID matched.
+- `notice?: string` — limit clamping and snapshot coverage when applicable.
 - `unprocessedIds?: string[]` — normalized IDs outside the processed prefix, deduplicated in request order
 - `requestedLimit?: number` / `effectiveLimit?: number` — distinct requested IDs and processed batch size, present only when clamped
 
@@ -328,13 +348,13 @@ Present only when the CVE appears in the CISA KEV catalog:
 ```
 errors: [
   { reason: 'invalid_cve_id_format', code: 'ValidationError',
-    when: 'One or more CVE IDs fail format validation (NVD returns HTTP 404 with empty body for malformed IDs). Message names the offending IDs.',
+    when: 'An ID is malformed or an encoded array is invalid, empty or contains non-string values.',
     retryable: false },
   { reason: 'too_many_cve_ids', code: 'ValidationError',
-    when: 'A cveIds string names more than 100 distinct IDs and the server rejects oversized requests (NVD_CLAMP_LIMITS=false). Message: "cveIds names N distinct CVE IDs; at most 100 are accepted per call."',
+    when: 'With NVD_CLAMP_LIMITS=false, a delimited list exceeds 100 distinct IDs or an encoded array exceeds 100 elements.',
     retryable: false },
   { reason: 'cve_not_found', code: 'NotFound',
-    when: 'Valid-format ID returns HTTP 200 with empty vulnerabilities array — ID is well-formed but does not exist in NVD. Distinct from format error.',
+    when: 'A single well-formed ID has no matching record in the selected source. A local miss is scoped to the snapshot.',
     retryable: false },
   { reason: 'rate_limited', code: 'RateLimited',
     when: 'HTTP 403 with Retry-After header. The parsed Retry-After holds the queue until NVD window reset; a keyed call spends one patient retry on it, a keyless call fails fast and names NVD_API_KEY.',
@@ -376,7 +396,7 @@ errors: [
 - `offset: number` — page offset used
 - `datesClamped?: { param, original, clamped }[]` — present when a `pubDays`/`lastModDays`/`kevDays` value was reduced to 120; `param` names the shorthand
 - `filtersApplied?: { keyword?, exactPhrase?, severity?, severityVersion?, cweId?, pubStartDate?, pubEndDate?, lastModStartDate?, lastModEndDate?, kevStartDate?, kevEndDate?, kevOnly?, noRejected? }` — effective filters sent to NVD, including explicit or expanded date windows for exact replay; absent when the query ran unfiltered
-- `notice?: string` — ignored blank filters, limit clamping, and pagination guidance. String filters are trimmed; blank filters are omitted before companion checks. A next-page notice names the offset and, on the first page of a window a shorthand set, the `filtersApplied` dates to send in its place; past offset 0, a notice flags a shorthand window re-expanded for this call and names the first page's dates as the ones to send.
+- `notice?: string` — ignored blank filters, limit clamping, pagination guidance and snapshot coverage. String filters are trimmed; blank filters are omitted before companion checks. A next-page notice names the offset and, on the first page of a window a shorthand set, the `filtersApplied` dates to send in its place; past offset 0, a notice flags a shorthand window re-expanded for this call and names the first page's dates as the ones to send.
 
 **Errors:**
 ```
@@ -420,7 +440,7 @@ errors: [
 **Description:** Find all CVEs affecting a specific product and version. Requires either an exact CPE name (`cpeName`) or a partial match string (`virtualMatchString`) with optional version range bounds. When `cpeName` is used, NVD applies the `isVulnerable` flag to exclude configurations where the CPE appears as a dependency but is not itself the vulnerable component. Use `nvd_search_cpes` first to resolve the correct CPE string when it is not known — do not guess. The audit can be narrowed server-side with `kevOnly`, an exact severity band, or publication, last-modified, or KEV-addition date windows; a shorthand re-expands on every call, so a crawl pages with the dates echoed in `filtersApplied`.
 
 **Input:**
-- `cpeName?: string` — full CPEv2.3 name (e.g., `"cpe:2.3:a:apache:http_server:2.4.51:*:*:*:*:*:*:*"`). When provided, `isVulnerable` is automatically added to the API request.
+- `cpeName?: string` — versioned CPEv2.3 name (e.g., `"cpe:2.3:a:apache:http_server:2.4.51:*:*:*:*:*:*:*"`). When provided, `isVulnerable` is automatically added to the API request.
 - `virtualMatchString?: string` — partial CPE match pattern (e.g., `"cpe:2.3:a:apache:http_server:*"`). Use with version range params for range-based audits.
 - `versionStart?: string`, `versionStartType?: 'including' | 'excluding'` — lower version bound; requires `virtualMatchString`
 - `versionEnd?: string`, `versionEndType?: 'including' | 'excluding'` — upper version bound; requires `virtualMatchString`
@@ -468,7 +488,7 @@ errors: [
     when: 'versionStart or versionEnd provided without virtualMatchString.',
     retryable: false },
   { reason: 'invalid_cpe_format', code: 'ValidationError',
-    when: 'cpeName or virtualMatchString does not start with "cpe:2.3:", or NVD rejected it as a malformed CPE parameter (HTTP 404) on either request arm. The two arms reject different inputs: cpeName refuses anything short of a complete CPEv2.3 name, while virtualMatchString accepts a truncated prefix as a legitimate pattern and refuses only genuinely malformed characters. A well-formed CPE no product matches is not this error — it is an empty success.',
+    when: 'Either input lacks the cpe:2.3: prefix, cpeName has an unescaped wildcard in the part, vendor, product or version, or NVD rejects the named CPE parameter (HTTP 404). A well-formed CPE with no matches returns an empty page.',
     retryable: false },
   { reason: 'nvd_request_rejected', code: 'ValidationError',
     when: 'NVD rejected a parameter other than the CPE (a date it cannot parse), or rejected the request without naming one. Only a 404 whose message names cpeName or virtualMatchString is invalid_cpe_format.',

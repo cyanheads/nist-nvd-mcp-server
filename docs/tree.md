@@ -1,6 +1,6 @@
 # nist-nvd-mcp-server - Directory Structure
 
-Generated on: 2026-11-16 05:09:04
+Generated on: 2026-12-15 00:13:40
 
 ```text
 nist-nvd-mcp-server/
@@ -121,6 +121,8 @@ nist-nvd-mcp-server/
 │   │   └── SKILL.md
 │   └── tool-defs-analysis/
 │       └── SKILL.md
+├── patches/
+│   └── @cyanheads%2Fmcp-ts-core@0.13.27.patch
 ├── scripts/
 │   ├── build-changelog.ts
 │   ├── build.ts
@@ -174,16 +176,22 @@ nist-nvd-mcp-server/
 │   │   │   ├── nvd-cpe-service.ts
 │   │   │   └── types.ts
 │   │   ├── nvd-cve/
+│   │   │   ├── dates.ts
 │   │   │   ├── nvd-cve-service.ts
 │   │   │   ├── types.ts
 │   │   │   └── validate-cve-id.ts
 │   │   ├── nvd-http/
 │   │   │   ├── nvd-http-client.ts
 │   │   │   └── parse-nvd-response.ts
+│   │   ├── nvd-mirror/
+│   │   │   ├── lifecycle.ts
+│   │   │   ├── read.ts
+│   │   │   └── sync.ts
 │   │   └── nvd-source/
 │   │       ├── nvd-source-service.ts
 │   │       └── types.ts
-│   └── index.ts
+│   ├── index.ts
+│   └── mirror.ts
 ├── tests/
 │   ├── config/
 │   │   └── server-config.test.ts
@@ -197,6 +205,7 @@ nist-nvd-mcp-server/
 │   │   ├── nvd-cve-normalization.test.ts
 │   │   ├── nvd-cve-service.test.ts
 │   │   ├── nvd-http-client.test.ts
+│   │   ├── nvd-mirror.test.ts
 │   │   ├── nvd-response-validation.test.ts
 │   │   └── nvd-source-service.test.ts
 │   ├── support/
@@ -240,6 +249,7 @@ nist-nvd-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

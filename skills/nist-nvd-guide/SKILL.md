@@ -4,7 +4,7 @@ description: Resolve product identities and assess vulnerability evidence with n
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.0"
+  version: "1.1"
 ---
 
 ## Scope
@@ -26,20 +26,21 @@ Use NVD to investigate known CVEs, affected-product criteria, scoring, KEV catal
 4. **Before treating missing metadata as evidence, check analysis completeness.** A received, awaiting-analysis, undergoing-analysis, or deferred CVE can lack scores, weakness classifications, and configuration criteria; an empty `configurationNodes` there is not “no affected products” — read `affectedProducts`, which the CNA supplies before analysis. If you excluded configurations, affected products, or references from a response, fetch the required section (affected products return by default) before drawing a conclusion from its absence.
 5. **Before comparing severity, identify the scoring basis.** The headline severity reflects the highest raw base score across available CVSS versions, not necessarily the severity matched by a search filter. Compare the version-specific score and label relevant to the task. An audit's `severity` is a server-side band that `totalCount` counts and that pages cleanly; its `severityMin` is a threshold across all versions applied only to the fetched page, so its surviving count is not a global count at that severity.
 6. **Before reporting a complete set, finish the requested windows and pages.** Follow pagination notices. For an audit, advance by the upstream rows consumed, including rows dropped by its severity filter, rather than by surviving results alone. A short or empty filtered page does not establish exhaustion. A search or audit that used a date shorthand (`pubDays`, `lastModDays`, `kevDays`) is complete only if every page sent the dates echoed in the first page's `filtersApplied`: the shorthand re-expands on each call, so later pages of a moving window skip or repeat records.
-7. **Before interpreting absent history, confirm the current record.** An empty history can describe an unrevised CVE or an ID NVD does not hold. Use `nvd_get_cve` to distinguish them.
+7. **Before combining results, compare their dates.** Search, lookup and CVE resources can come from a local snapshot. Check the period the snapshot covers. A sync that finished today may have resumed an older window. Audits and history query NVD directly and may include later changes. If the snapshot predates the period’s end, report the gap. A missing record cannot rule out a later publication.
+8. **Before interpreting absent history, confirm the record.** An empty history can describe an unrevised CVE or an ID NVD does not hold. Check `nvd_get_cve` and qualify the result by the snapshot time when one is shown.
 
 ## Core chain
 
 For “does this installed product/version have known vulnerabilities?”, resolve the CPE with `nvd_search_cpes`, disambiguate the returned identity, then call `nvd_audit_cpe`, which can narrow server-side by KEV status, severity band, and date windows. Review complete pages and configuration evidence before asserting applicability. Retrieve relevant references for advisory and remediation evidence when the task needs them; a matching CVE alone does not establish which fix the installation needs.
 
-For a product version range, derive the match pattern from the resolved CPE identity and preserve that vendor/product identity. Review the returned bounds and configuration prerequisites for the versions actually in scope; a range query is not a separate inventory assessment of each installation.
+For a product version range, use the resolved vendor and product in a match pattern. A wildcard in the version belongs in a pattern. Choosing an arbitrary version to get an exact match changes the question. Review the returned bounds and configuration prerequisites for the versions in scope.
 
 ## Workflows
 
-**Known CVE investigation.** Fetch current details directly when a CVE ID is already known. Use brief results to select records during bulk triage, then fetch full evidence for the conclusions being made. KEV membership supplies catalog evidence of exploitation; absence from KEV does not establish that exploitation is absent. Keep exploit evidence, technical severity, and installation applicability distinct.
+**Known CVE investigation.** For a known ID, fetch the record directly and check any snapshot dates before describing it as current. Use brief results to select records during bulk triage, then fetch full evidence for the conclusions being made. KEV membership supplies catalog evidence of exploitation; absence from KEV does not establish that exploitation is absent. Keep exploit evidence, technical severity, and installation applicability distinct.
 
 **Surveillance.** Choose publication windows for newly published records, modification windows for changed records, and a KEV window (`kevDays` or `kevStartDate`/`kevEndDate`) for what CISA added to the catalog; `kevOnly` with a publication window answers a different question and misses a CVE published earlier and added inside the span. Split longer periods into explicit windows no longer than 120 days, page each window, and deduplicate CVE IDs across overlapping boundaries. Page a shorthand window with the dates echoed in `filtersApplied`, and re-read a window from the start if its `totalCount` changes between pages. Inspect any reported date clamping before claiming coverage. Keyword words match together; exact-phrase matching serves a different discovery question. Description terms are not structured product filters.
 
 **Severity coverage.** CVE search and audit match exactly one severity band at one selected CVSS version. For HIGH-or-worse coverage, query HIGH and CRITICAL separately and deduplicate IDs. If the task requires multiple scoring generations, query those separately too; one generation's filter does not cover records scored only under another. Preserve the version when explaining apparent disagreement between a search result's matched severity and its headline.
 
-**Change investigation.** Fetch history when the question concerns a revision, score change, or status transition. Keep the same ordering while paging: offsets count from the selected end of the history. Compare field-level old/new values with the current record; history events explain changes rather than replacing the current applicability evidence.
+**Change investigation.** Fetch history when the question concerns a revision, score change, or status transition. Keep the same ordering while paging because offsets count from the selected end of the history. Compare field-level old and new values with the full record. If an event is newer than the snapshot, check the live record before drawing conclusions about current applicability.
