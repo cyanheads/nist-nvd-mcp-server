@@ -33,6 +33,18 @@ import { getNvdCveService } from '@/services/nvd-cve/nvd-cve-service.js';
 
 const CPE_V23_REGEX = /^cpe:2\.3:/i;
 
+/** After the prefix, only part, vendor, product and version must be concrete. */
+function hasExactNameWildcard(name: string): boolean {
+  let fields = 4;
+  for (let i = 'cpe:2.3:'.length; i < name.length; i++) {
+    // An escape consumes the next character, including a second backslash.
+    if (name[i] === '\\') i++;
+    else if (name[i] === '*') return true;
+    else if (name[i] === ':' && --fields === 0) break;
+  }
+  return false;
+}
+
 export const nvdAuditCpe = tool('nvd_audit_cpe', {
   title: 'Audit CPE for Vulnerabilities',
   description:
@@ -44,8 +56,7 @@ export const nvdAuditCpe = tool('nvd_audit_cpe', {
       .string()
       .optional()
       .describe(
-        'Full CPEv2.3 name (e.g., "cpe:2.3:a:apache:http_server:2.4.51:*:*:*:*:*:*:*"). ' +
-          'NVD adds isVulnerable automatically. Mutually exclusive with virtualMatchString.',
+        'Exact CPEv2.3 name (e.g., "cpe:2.3:a:apache:http_server:2.4.51"). Part, vendor, product and version must have no unescaped *. Later fields may be *. Sends isVulnerable. Mutually exclusive with virtualMatchString.',
       ),
     virtualMatchString: z
       .string()
@@ -233,9 +244,9 @@ export const nvdAuditCpe = tool('nvd_audit_cpe', {
     {
       reason: 'invalid_cpe_format',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'cpeName or virtualMatchString does not start with "cpe:2.3:", or NVD rejected it as a malformed CPE parameter — cpeName rejects anything short of a complete CPEv2.3 name, virtualMatchString only genuinely malformed characters.',
+      when: 'A CPE lacks the "cpe:2.3:" prefix, cpeName has an unescaped * in part, vendor, product or version, or NVD rejected a CPE parameter.',
       recovery:
-        'Provide a valid CPEv2.3 string starting with "cpe:2.3:". Use nvd_search_cpes to find the correct CPE name.',
+        'Start with "cpe:2.3:". Use nvd_search_cpes to choose a versioned cpeName, or send a pattern as virtualMatchString with optional versionStart and versionEnd.',
     },
     {
       reason: 'nvd_request_rejected',
@@ -376,6 +387,12 @@ export const nvdAuditCpe = tool('nvd_audit_cpe', {
       throw ctx.fail(
         'invalid_cpe_format',
         `Invalid CPE name: "${input.cpeName}". CPEv2.3 names must start with "cpe:2.3:".`,
+      );
+    }
+    if (input.cpeName && hasExactNameWildcard(input.cpeName)) {
+      throw ctx.fail(
+        'invalid_cpe_format',
+        'cpeName requires an exact part, vendor, product and version. An unescaped * in these fields is a wildcard.',
       );
     }
     if (input.virtualMatchString && !CPE_V23_REGEX.test(input.virtualMatchString)) {

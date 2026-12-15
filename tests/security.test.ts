@@ -537,6 +537,22 @@ describe('Security — NVD CPE parameter rejection stays inside the declared con
     } as unknown as ReturnType<typeof nvdHttpClientModule.getNvdHttpClient>);
   }
 
+  it('rejects an exact-name wildcard before any HTTP call while allowing both pattern routes', async () => {
+    const get = vi.fn().mockResolvedValue({ totalResults: 0, vulnerabilities: [], products: [] });
+    vi.spyOn(nvdHttpClientModule, 'getNvdHttpClient').mockReturnValue({ get } as never);
+    const pattern = 'cpe:2.3:a:vendor:product:1.*';
+    const result = await runToolContract(nvdAuditCpe, { cpeName: pattern });
+    expect(get).not.toHaveBeenCalled();
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_cpe_format' } },
+    });
+    expect(
+      (await runToolContract(nvdAuditCpe, { virtualMatchString: pattern })).isError,
+    ).toBeFalsy();
+    expect((await runToolContract(nvdSearchCpes, { cpeMatchString: pattern })).isError).toBeFalsy();
+    expect(get.mock.calls.map(([endpoint]) => endpoint)).toEqual(['cves/2.0', 'cpes/2.0']);
+  });
+
   it('nvd_audit_cpe: a structurally incomplete cpeName reports invalid_cpe_format', async () => {
     rejectWith('cves/2.0', 'Invalid cpeName parameter, see documentation.');
     // Through the contract boundary, where the declared recovery hint is filled.

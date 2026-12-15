@@ -16,6 +16,7 @@ import type { CveRecord } from '@/services/nvd-cve/types.js';
 import * as nvdHttpClientModule from '@/services/nvd-http/nvd-http-client.js';
 import * as nvdSourceServiceModule from '@/services/nvd-source/nvd-source-service.js';
 import { at } from '../support/at.js';
+import { expectLinearCost } from '../support/cpu-linearity.js';
 import { CVE_2021_3007, CVE_2024_23225, nvdFake } from '../support/nvd-affected-fixtures.js';
 
 const FULL_CVE: CveRecord = {
@@ -341,6 +342,33 @@ describe('nvdAuditCpe', () => {
       mockService as unknown as ReturnType<typeof nvdCveServiceModule.getNvdCveService>,
     );
     mockService.auditCpe.mockReset();
+  });
+
+  it.each([
+    ['escaped colons', '\\:\\:\\:\\:', ':*', false],
+    ['escaped stars', '\\*\\*\\*\\*', ':1:*', true],
+    ['backslashes', '\\\\\\\\\\\\\\\\', ':1.*', false],
+    ['line breaks', 'x\r\nx', ':1:*', true],
+    ['final line break', 'aaaaaaaa', '\n:*', false],
+  ] as const)('scans %s in a CPE once', { timeout: 0 }, async (_label, chunk, suffix, expected) => {
+    const ctx = createMockContext({ errors: nvdAuditCpe.errors });
+    mockService.auditCpe.mockResolvedValue(makeAuditResult([]));
+    await expectLinearCost({
+      build: (size) => `cpe:2.3:a:v:${chunk.repeat(size / chunk.length)}${suffix}`,
+      expected,
+      maxSize: 320_000,
+      boundMicros: (size) => 2_000 + size / 10,
+      async run(cpeName) {
+        try {
+          await nvdAuditCpe.handler(nvdAuditCpe.input.parse({ cpeName }), ctx);
+          return true;
+        } catch (error) {
+          if (error instanceof McpError && error.data?.reason === 'invalid_cpe_format')
+            return false;
+          throw error;
+        }
+      },
+    });
   });
 
   it('returns CVEs and enrichment for a valid cpeName', async () => {
@@ -1216,6 +1244,48 @@ describe('nvdAuditCpe — server-side filters (issue #68)', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it.each([
+    '*:v:p:1',
+    'a:v*:p:1',
+    'a:v:*:1',
+    'a:v:p:*',
+    'a:v:p:1.*',
+    'a:v:p\\:q:*',
+    'a:v:p\\\\:*',
+    'a:v:p:\\\\*',
+    'a:v:p\\\\\\:q:1.*',
+  ])('rejects unescaped stars in %s before requesting a page', async (parts) => {
+    const result = await runToolContract(nvdAuditCpe, { cpeName: `cpe:2.3:${parts}` });
+    expect(mockClient.get).not.toHaveBeenCalled();
+    for (const term of ['nvd_search_cpes', 'virtualMatchString', 'versionStart', 'versionEnd']) {
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          data: { reason: 'invalid_cpe_format', recovery: { hint: expect.stringContaining(term) } },
+        },
+      });
+      expect(textOf(result)).toContain(escapeMarkdownInline(term));
+    }
+  });
+
+  it.each([
+    'a:v:p:1',
+    'a:v:p:1:*:*:*:*:*:*:*',
+    'a:v:p:-',
+    'a:v:p:\\*',
+    'a:v:p:\\\\\\*',
+    'a:v:p\\\\:1:*',
+    'a:v:p\\:q:1:*',
+  ])('preserves exact name %s and empty page', async (parts) => {
+    const target = `cpe:2.3:${parts}`;
+    mockClient.get.mockResolvedValue({ totalResults: 0, vulnerabilities: [] });
+    const result = await runToolContract(nvdAuditCpe, { cpeName: target });
+    expect(mockClient.get).toHaveBeenCalledTimes(1);
+    expect(sentParams()).toMatchObject({ cpeName: target, isVulnerable: true });
+    expect(sentParams()).not.toHaveProperty('virtualMatchString');
+    expect(result.structuredContent).toMatchObject({ auditTarget: target, totalCount: 0 });
+    expect(textOf(result)).toContain(target);
   });
 
   const ARMS = [
