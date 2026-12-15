@@ -20,6 +20,7 @@ WORKDIR /usr/src/app
 
 # Copy dependency manifests for optimized layer caching
 COPY package.json bun.lock ./
+COPY patches/ ./patches/
 
 # Install all dependencies (including dev dependencies for building).
 # The BuildKit cache mount persists Bun's global package cache across builds.
@@ -56,6 +57,7 @@ WORKDIR /usr/src/app
 # Copy dependency manifests. `bunfig.toml` rides along so every install below
 # passes its release-age gate and security scanner, as a local install does.
 COPY package.json bun.lock bunfig.toml ./
+COPY patches/ ./patches/
 
 # The scanner bunfig.toml names is a devDependency, and Bun installs a missing
 # scanner through the same production-filtered install, which omits it and
@@ -141,17 +143,7 @@ COPY --from=deps /usr/src/app/node_modules ./node_modules
 COPY --from=build /usr/src/app/dist ./dist
 COPY --from=build /usr/src/app/skills ./skills
 
-# Mirror CLI (MirrorService adopters only — Tier 3, opt-in):
-# Copy your mirror lifecycle scripts and emit a runtime tsconfig so Bun resolves
-# the @/ path alias against ./dist/ rather than ./src/.
-# See the api-mirror skill for the full recipe.
-#
-# COPY --from=build /usr/src/app/scripts/<your>-mirror-init.ts \
-#                   /usr/src/app/scripts/<your>-mirror-refresh.ts \
-#                   /usr/src/app/scripts/<your>-mirror-verify.ts \
-#                   /usr/src/app/scripts/_mirror-context.ts \
-#                   ./scripts/
-# RUN echo '{"compilerOptions":{"baseUrl":".","paths":{"@/*":["./dist/*"]}}}' > tsconfig.json
+# The lifecycle CLI is compiled as dist/mirror.js and runs with bun run mirror:init.
 
 # The 'oven/bun' image already provides a non-root user named 'bun'.
 # We will use this existing user for enhanced security.
@@ -159,8 +151,7 @@ COPY --from=build /usr/src/app/skills ./skills
 # Create and set permissions for the log directory, assigning ownership to the 'bun' user.
 RUN mkdir -p /var/log/nist-nvd-mcp-server && chown -R bun:bun /var/log/nist-nvd-mcp-server
 
-# Writable data dirs for on-disk SQLite stores (catalog index / observations
-# mirror), owned by the runtime user. Mount a volume over either in production.
+# Mount persistent storage at /usr/src/app/.mirror for the SQLite snapshot and sidecars.
 RUN mkdir -p /usr/src/app/.cache /usr/src/app/.mirror \
   && chown -R bun:bun /usr/src/app/.cache /usr/src/app/.mirror
 

@@ -24,6 +24,36 @@
     "cvss"
   ],
   "userConfig": {
+    "NVD_MIRROR_ENABLED": {
+      "type": "boolean",
+      "title": "Use a local NVD snapshot",
+      "description": "Serve CVE lookups and searches from a completed SQLite snapshot.",
+      "default": false
+    },
+    "NVD_MIRROR_PATH": {
+      "type": "string",
+      "title": "NVD snapshot path",
+      "description": "SQLite file created by mirror:init. Use an absolute path to share across sessions.",
+      "default": ".mirror/nvd.sqlite"
+    },
+    "NVD_MIRROR_FALLBACK_LIVE": {
+      "type": "boolean",
+      "title": "Allow live fallback",
+      "description": "Query NVD for unavailable snapshots, missing IDs and recent date windows.",
+      "default": true
+    },
+    "NVD_MIRROR_RECENT_DAYS_LIVE": {
+      "type": "number",
+      "title": "Recent days served live",
+      "description": "Use live fallback for date windows ending within this many days. Zero disables this rule.",
+      "default": 2
+    },
+    "NVD_MIRROR_REFRESH_CRON": {
+      "type": "string",
+      "title": "NVD refresh schedule",
+      "description": "HTTP only. Server local time, with at least two hours between scheduled refreshes.",
+      "default": "0 */2 * * *"
+    },
     "NVD_CLAMP_LIMITS": {
       "type": "boolean",
       "title": "Clamp read limits",
@@ -44,6 +74,11 @@
       "args": ["-y", "@cyanheads/nist-nvd-mcp-server"],
       "env": {
         "MCP_TRANSPORT_TYPE": "stdio",
+        "NVD_MIRROR_ENABLED": "${user_config.NVD_MIRROR_ENABLED}",
+        "NVD_MIRROR_PATH": "${user_config.NVD_MIRROR_PATH}",
+        "NVD_MIRROR_FALLBACK_LIVE": "${user_config.NVD_MIRROR_FALLBACK_LIVE}",
+        "NVD_MIRROR_RECENT_DAYS_LIVE": "${user_config.NVD_MIRROR_RECENT_DAYS_LIVE}",
+        "NVD_MIRROR_REFRESH_CRON": "${user_config.NVD_MIRROR_REFRESH_CRON}",
         "NVD_API_KEY": "${user_config.NVD_API_KEY}",
         "NVD_CLAMP_LIMITS": "${user_config.NVD_CLAMP_LIMITS}"
       }

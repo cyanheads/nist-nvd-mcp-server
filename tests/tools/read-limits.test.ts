@@ -160,7 +160,24 @@ describe('read limits', () => {
     });
     expect(joined.structuredContent).toEqual(array.structuredContent);
     expect(joined.content).toEqual(array.content);
+    expect(text(joined)).toContain(
+      '> Requested limit 104 was clamped to 100.\n\n**Requested:** 100\n**Returned:** 0',
+    );
     for (const id of ids.slice(100)) expect(text(joined)).toContain(id);
+  });
+  it('canonicalizes encoded arrays before counting and reporting the unprocessed tail', async () => {
+    const ids = Array.from({ length: 100 }, (_, i) => `CVE-2021-${10000 + i}`);
+    service.fetchById.mockResolvedValue({ cves: [], requested: 100, returned: 0, missingIds: ids });
+    const result = await runToolContract(nvdGetCve, {
+      cveIds: JSON.stringify([...ids, 'CVE 2021-10000', 'CVE_2021_20000', 'CVE-2021 20000']),
+    });
+    expect(service.fetchById.mock.calls[0]?.[0]).toEqual(ids);
+    expect(result.structuredContent).toMatchObject({
+      requestedLimit: 101,
+      effectiveLimit: 100,
+      unprocessedIds: ['CVE-2021-20000'],
+    });
+    expect(text(result)).toContain('**Not attempted:** CVE-2021-20000');
   });
   it('validates the tail before spending any request', async () => {
     const result = await runToolContract(nvdGetCve, {

@@ -15,6 +15,7 @@
  * @module tests/framework-contract.test
  */
 
+import { z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -71,6 +72,72 @@ describe('tool inputs are strict at the wire boundary', () => {
     cpeService = cpeServiceStub();
     vi.spyOn(nvdCveServiceModule, 'getNvdCveService').mockReturnValue(cveService as never);
     vi.spyOn(nvdCpeServiceModule, 'getNvdCpeService').mockReturnValue(cpeService as never);
+  });
+
+  const lookupAliases = ['cveId', 'cve_id', 'cve', 'id', 'ids', 'cve_ids'];
+  const id = 'CVE-2021-44228';
+
+  it('advertises only canonical keys', () => {
+    const lookup = z.toJSONSchema(nvdGetCve.input).properties;
+    expect(lookup).toHaveProperty('cveIds');
+    for (const alias of lookupAliases) expect(lookup).not.toHaveProperty(alias);
+    const search = z.toJSONSchema(nvdSearchCves.input).properties;
+    for (const key of ['keyword', 'limit']) expect(search).toHaveProperty(key);
+    for (const alias of ['keywordSearch', 'query', 'resultsPerPage'])
+      expect(search).not.toHaveProperty(alias);
+  });
+
+  it.each(lookupAliases)('routes %s as cveIds for strings and arrays', async (alias) => {
+    for (const value of [id, [id]]) {
+      const result = await runToolContract(nvdGetCve, { [alias]: value } as never);
+      expect(result.structuredContent).toMatchObject({ requested: 1 });
+      expect(
+        result.content.some(
+          (block) => block.type === 'text' && block.text.includes('**Requested:** 1'),
+        ),
+      ).toBe(true);
+    }
+    expect(cveService.fetchById.mock.calls.map(([ids]) => ids)).toEqual([[id], [id]]);
+  });
+
+  it.each(['query', 'keywordSearch'])(
+    'routes %s and resultsPerPage through search',
+    async (alias) => {
+      const result = await runToolContract(nvdSearchCves, {
+        [alias]: ' sitecore ',
+        resultsPerPage: 40,
+      } as never);
+      expect(result.structuredContent).toMatchObject({
+        filtersApplied: { keyword: 'sitecore' },
+        totalCount: 0,
+      });
+      expect(
+        result.content.some((block) => block.type === 'text' && block.text.includes('sitecore')),
+      ).toBe(true);
+      expect(cveService.searchCves.mock.calls[0]?.[0]).toMatchObject({
+        keyword: 'sitecore',
+        limit: 40,
+      });
+    },
+  );
+
+  it.each([
+    [nvdGetCve, { cveId: id, cveIds: id }],
+    [nvdGetCve, { cve_id: id, ids: id }],
+    [nvdGetCve, { cve_ids: id, id }],
+    [nvdSearchCves, { query: 'x', keywordSearch: 'x' }],
+    [nvdSearchCves, { keyword: 'x', query: 'y' }],
+    [nvdSearchCves, { limit: 1, resultsPerPage: 2 }],
+    [nvdSearchCves, { resultsPerPage: 0 }],
+    [nvdGetCve, { ids: [] }],
+  ] as const)('rejects conflicting names or invalid values (%#)', async (definition, args) => {
+    const result = await runToolContract(definition, args as never);
+    expect(result.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.InvalidParams, data: { reason: 'invalid_arguments' } },
+    });
+    expect(firstText(result as never)).toContain('Invalid arguments');
+    expect(cveService.fetchById).not.toHaveBeenCalled();
+    expect(cveService.searchCves).not.toHaveBeenCalled();
   });
 
   /** Each tool with a minimally valid call, and the service method reaching the handler spends. */

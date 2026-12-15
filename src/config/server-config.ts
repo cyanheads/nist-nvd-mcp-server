@@ -9,6 +9,29 @@ import { parseEnvConfig } from '@cyanheads/mcp-ts-core/config';
 import { configurationError } from '@cyanheads/mcp-ts-core/errors';
 
 const ServerConfigSchema = z.object({
+  mirrorEnabled: z.stringbool().default(false).describe('Serve CVE reads from the local snapshot.'),
+  mirrorPath: z
+    .string()
+    .trim()
+    .min(1)
+    .default('.mirror/nvd.sqlite')
+    .describe('SQLite snapshot file.'),
+  mirrorRefreshCron: z
+    .string()
+    .trim()
+    .min(1)
+    .default('0 */2 * * *')
+    .describe('HTTP refresh schedule in server local time.'),
+  mirrorFallbackLive: z
+    .stringbool()
+    .default(true)
+    .describe('Allow live reads for missing or recent coverage.'),
+  mirrorRecentDaysLive: z
+    .string()
+    .regex(/^\d+$/)
+    .pipe(z.coerce.number<string>().int())
+    .default(2)
+    .describe('Recent days to serve live. Zero disables this rule.'),
   apiKey: z
     .string()
     .optional()
@@ -49,6 +72,11 @@ export function getServerConfig(): ServerConfig {
     apiKey: 'NVD_API_KEY',
     requestTimeoutMs: 'NVD_REQUEST_TIMEOUT_MS',
     clampLimits: 'NVD_CLAMP_LIMITS',
+    mirrorEnabled: 'NVD_MIRROR_ENABLED',
+    mirrorPath: 'NVD_MIRROR_PATH',
+    mirrorRefreshCron: 'NVD_MIRROR_REFRESH_CRON',
+    mirrorFallbackLive: 'NVD_MIRROR_FALLBACK_LIVE',
+    mirrorRecentDaysLive: 'NVD_MIRROR_RECENT_DAYS_LIVE',
   });
   return _config;
 }

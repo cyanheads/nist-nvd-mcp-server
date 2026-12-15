@@ -4,7 +4,7 @@
  */
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
-import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { JsonRpcErrorCode, validationError } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import { getServerConfig } from '@/config/server-config.js';
 import { flattenCpeMatches, summarizeCpeNodes } from '@/mcp-server/tools/formatting/cpe-match.js';
@@ -22,6 +22,7 @@ import {
 } from '@/mcp-server/tools/schemas/full-cve.js';
 import { getNvdCveService, toBriefCve } from '@/services/nvd-cve/nvd-cve-service.js';
 import { validateCveId } from '@/services/nvd-cve/validate-cve-id.js';
+import { mirrorUnavailable, snapshotNotice } from '@/services/nvd-mirror/read.js';
 
 /**
  * One item schema spanning both modes. `brief` is an input flag, not an output discriminator the
@@ -41,19 +42,51 @@ const MAX_CVE_IDS = 100;
 
 const CveIdsSchema = z.array(z.string().describe('One CVE ID.')).min(1);
 
-/**
- * The distinct CVE IDs `cveIds` names, uppercase, in first-seen order. A string is a list split on
- * commas and whitespace; an array element is one ID. Every piece is validated before any request,
- * so a malformed piece fails the call quoting that piece alone.
- */
-function parseCveIds(cveIds: string | string[]): string[] {
-  let pieces = cveIds;
-  if (typeof pieces === 'string') {
-    const split = pieces.split(/[\s,]+/).filter(Boolean);
-    // A string naming no ID is validated as sent, so it fails as an empty ID always has.
-    pieces = split.length > 0 ? split : [pieces];
+/** Only join complete lookup IDs at list boundaries. The two year captures are exclusive. */
+function normalizeSeparators(value: string): string {
+  return value.replace(
+    /(^|[\s,])CVE(?:[\s_]+(\d{4})[\s_-]+|-(\d{4})\s+)(\d{4,})(?=$|[\s,])/gi,
+    '$1CVE-$2$3-$4',
+  );
+}
+
+function decodeCveIds(value: string): string[] {
+  const message = 'Expected a nonempty JSON array of strings, one CVE ID per element.';
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(value);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw validationError(message, { reason: 'invalid_cve_id_format' });
   }
-  return [...new Set(pieces.map(validateCveId))];
+  const parsed = CveIdsSchema.safeParse(decoded);
+  if (!parsed.success) throw validationError(message, { reason: 'invalid_cve_id_format' });
+  return parsed.data;
+}
+
+/** Only plain strings split into lists. Validate even the unprocessed tail. */
+function parseCveIds(value: string | string[]): string[] {
+  if (typeof value === 'string' && value.trimStart().startsWith('[')) value = decodeCveIds(value);
+  if (typeof value === 'string') {
+    const pieces = normalizeSeparators(value)
+      .split(/[\s,]+/)
+      .filter(Boolean);
+    return [...new Set((pieces.length ? pieces : [value]).map(validateCveId))];
+  }
+  if (!getServerConfig().clampLimits && value.length > MAX_CVE_IDS) {
+    throw validationError(
+      `cveIds contains ${value.length} elements. Send at most ${MAX_CVE_IDS} per array.`,
+      {
+        reason: 'too_many_cve_ids',
+      },
+    );
+  }
+  const ids = value.map((id) => {
+    const normalized = normalizeSeparators(id.trim());
+    // Preserve the caller's spelling when reporting an element containing several pieces.
+    return validateCveId(/[\s,]/.test(normalized) ? id : normalized);
+  });
+  return [...new Set(ids)];
 }
 
 export const nvdGetCve = tool('nvd_get_cve', {
@@ -61,6 +94,7 @@ export const nvdGetCve = tool('nvd_get_cve', {
   description:
     "Fetch one or more CVEs by ID from the NIST National Vulnerability Database. Returns CVSS scores across all available versions (v2.0, v3.0, v3.1, v4.0) with who supplied each, CWE weakness classifications, affected CPE configurations from NVD analysis, the affected products the CNA and any ADP state themselves, the record's source and tags, CISA KEV fields, current SSVC assessments, and references. Up to 100 distinct CVE IDs per call. For bulk lookups of more than 10 IDs, use brief: true — full records for 100 CVEs can exceed 1MB and exhaust context budgets.",
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  inputAliases: { cveId: 'cveIds', cve_id: 'cveIds', cve: 'cveIds', id: 'cveIds', ids: 'cveIds' },
 
   input: z.object({
     cveIds: z
@@ -68,14 +102,14 @@ export const nvdGetCve = tool('nvd_get_cve', {
         z
           .string()
           .describe(
-            'One CVE ID, or several separated by commas or whitespace (e.g., "CVE-2024-3400,CVE-2024-6387"), handled exactly as the array form.',
+            'One CVE ID, several separated by commas or whitespace, or a JSON-encoded array of ID strings. Accepts CVE-2021-44228, CVE 2021-44228, CVE 2021 44228, CVE_2021_44228 and CVE-2021 44228.',
           ),
         (getServerConfig().clampLimits ? CveIdsSchema : CveIdsSchema.max(MAX_CVE_IDS)).describe(
-          'An array of CVE IDs — at least 1; an element is never split. IDs match regardless of case and a repeat is fetched once. The first 100 distinct IDs are processed; excess IDs are reported unless NVD_CLAMP_LIMITS is false, which rejects them.',
+          'A nonempty array of ID strings. Each element accepts the same ID spellings and is never split. The first 100 distinct IDs are processed and excess IDs reported. With NVD_CLAMP_LIMITS=false, arrays over 100 elements are rejected before deduplication.',
         ),
       ])
       .describe(
-        'One CVE ID, a comma- or whitespace-separated list of them, or an array; at most 100 distinct IDs are fetched per call.',
+        'One CVE ID, a comma- or whitespace-separated list, or an array (native or JSON-encoded). Case and separator variants count once. At most 100 distinct IDs are fetched per call.',
       ),
     brief: z
       .boolean()
@@ -124,23 +158,33 @@ export const nvdGetCve = tool('nvd_get_cve', {
     requested: z.number().describe('Number of distinct CVE IDs processed in this call.'),
     returned: z.number().describe('Number of CVE records returned.'),
     missingIds: z
-      .array(z.string().describe('A CVE ID not found in NVD.'))
+      .array(
+        z
+          .string()
+          .describe('A requested ID missing from the live response or the identified snapshot.'),
+      )
       .optional()
-      .describe('CVE IDs requested but not found in NVD. Absent when all IDs matched.'),
+      .describe(
+        'CVE IDs missing from the live response or the identified snapshot. Absent when all IDs matched.',
+      ),
     unprocessedIds: z
       .array(z.string().describe('Normalized CVE ID not attempted.'))
       .optional()
       .describe(
         'IDs beyond the processed prefix, deduplicated in request order and excluding IDs already attempted.',
       ),
-    notice: z.string().optional().describe('Explains when the requested ID count was clamped.'),
+    notice: z
+      .string()
+      .optional()
+      .describe('Explains ID clamping and identifies local snapshot results and their freshness.'),
   },
 
   enrichmentTrailer: {
     requested: { label: 'Requested' },
     returned: { label: 'Returned' },
     missingIds: {
-      render: (ids) => `**Not found in NVD:** ${ids?.map(escapeMarkdownInline).join(', ')}`,
+      render: (ids) =>
+        `**${getServerConfig().mirrorEnabled ? 'Missing IDs' : 'Not found in NVD'}:** ${ids?.map(escapeMarkdownInline).join(', ')}`,
     },
     unprocessedIds: {
       render: (ids) => `**Not attempted:** ${ids?.map(escapeMarkdownInline).join(', ')}`,
@@ -148,6 +192,7 @@ export const nvdGetCve = tool('nvd_get_cve', {
   },
 
   errors: [
+    mirrorUnavailable,
     {
       reason: 'nvd_invalid_response',
       code: JsonRpcErrorCode.ServiceUnavailable,
@@ -167,22 +212,22 @@ export const nvdGetCve = tool('nvd_get_cve', {
     {
       reason: 'invalid_cve_id_format',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'One or more CVE IDs fail format validation (NVD returns HTTP 404 for malformed IDs).',
-      /** Raised by the CVE service during ID validation, below this handler. */
+      when: 'An ID is malformed or an encoded array is invalid, empty or contains non-string values.',
       thrownBy: 'service',
-      recovery: 'Use the format CVE-YYYY-NNNNN (e.g., CVE-2021-44228) and verify each ID.',
+      recovery:
+        'Use the format CVE-YYYY-NNNNN (e.g., CVE-2021-44228) and send one ID per array element.',
     },
     {
       reason: 'too_many_cve_ids',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'A cveIds string names more than 100 distinct IDs and the server rejects oversized requests (NVD_CLAMP_LIMITS=false).',
+      when: 'With NVD_CLAMP_LIMITS=false, a list exceeds 100 distinct IDs or an encoded array exceeds 100 elements.',
       recovery:
-        'Send at most 100 distinct CVE IDs per call, splitting a longer list across several calls.',
+        'Send at most 100 distinct CVE IDs per call. Split arrays into batches of at most 100 elements.',
     },
     {
       reason: 'cve_not_found',
       code: JsonRpcErrorCode.NotFound,
-      when: 'A valid-format CVE ID returns no results — the ID is well-formed but does not exist in NVD.',
+      when: 'A valid CVE ID was absent from the live response or the identified snapshot.',
       /** Raised by the CVE service when NVD returns no records, below this handler. */
       thrownBy: 'service',
       recovery: 'Verify the CVE ID is correct; use nvd_search_cves to search by keyword or date.',
@@ -230,7 +275,7 @@ export const nvdGetCve = tool('nvd_get_cve', {
 
   async handler(input, ctx) {
     const ids = parseCveIds(input.cveIds);
-    // The array form is held to the cap by its schema; a string's count is known only once split.
+    // Joined strings count distinct IDs, even when the list contains more than 100 pieces.
     if (!getServerConfig().clampLimits && ids.length > MAX_CVE_IDS) {
       throw ctx.fail(
         'too_many_cve_ids',
@@ -241,7 +286,6 @@ export const nvdGetCve = tool('nvd_get_cve', {
     const selectedIds = ids.slice(0, clamped.limit);
     if (clamped.notice) {
       ctx.enrich({ unprocessedIds: ids.slice(clamped.limit) });
-      ctx.enrich.notice(clamped.notice);
     }
     ctx.log.info('Fetching CVEs', { count: ids.length, brief: input.brief });
 
@@ -257,6 +301,12 @@ export const nvdGetCve = tool('nvd_get_cve', {
       ctx,
     );
 
+    const notices = [
+      clamped.notice,
+      result.snapshot && snapshotNotice(result.snapshot),
+      result.snapshot && result.missingIds.length > 0 && 'Missing IDs refer only to this snapshot.',
+    ].filter(Boolean);
+    if (notices.length) ctx.enrich.notice(notices.join(' '));
     ctx.enrich({
       requested: result.requested,
       returned: result.returned,

@@ -6,13 +6,14 @@
 import { resource, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { getNvdCveService } from '@/services/nvd-cve/nvd-cve-service.js';
+import { mirrorUnavailable } from '@/services/nvd-mirror/read.js';
 
 const CVE_ID_REGEX = /^CVE-\d{4}-\d{4,}$/i;
 
 export const nvdCveResource = resource('nvd://cve/{cveId}', {
   name: 'NVD CVE Record',
   description:
-    "Fetch a single CVE record by ID from the NIST NVD via a stable URI. Returns the same full data as nvd_get_cve for a single ID: CVSS scores with who supplied each, CWE weaknesses, CPE configurations from NVD analysis, the affected products the CNA and any ADP state themselves, the record's source and tags, CISA KEV fields, current SSVC assessments, and references.",
+    "Fetch a single CVE record by ID from the NIST NVD via a stable URI. Returns the same full data as nvd_get_cve for a single ID: CVSS scores with who supplied each, CWE weaknesses, CPE configurations from NVD analysis, the affected products the CNA and any ADP state themselves, the record's source and tags, CISA KEV fields, current SSVC assessments, and references. Local responses include snapshotThrough and snapshotCompletedAt timestamps.",
   mimeType: 'application/json',
 
   params: z.object({
@@ -22,6 +23,7 @@ export const nvdCveResource = resource('nvd://cve/{cveId}', {
   }),
 
   errors: [
+    mirrorUnavailable,
     {
       reason: 'nvd_invalid_response',
       code: JsonRpcErrorCode.ServiceUnavailable,
@@ -89,7 +91,7 @@ export const nvdCveResource = resource('nvd://cve/{cveId}', {
       reason: 'cve_not_found',
       code: JsonRpcErrorCode.NotFound,
       thrownBy: 'service',
-      when: 'The CVE ID is well-formed but NVD holds no record for it.',
+      when: 'The CVE ID is well-formed but absent from the live response or the identified snapshot.',
       recovery:
         'Verify the CVE ID is correct, or use nvd_search_cves to find it by keyword or date range.',
     },
@@ -115,6 +117,6 @@ export const nvdCveResource = resource('nvd://cve/{cveId}', {
       ctx,
     );
 
-    return result.cves[0];
+    return result.snapshot ? { ...result.cves[0], ...result.snapshot } : result.cves[0];
   },
 });

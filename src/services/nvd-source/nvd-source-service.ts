@@ -16,7 +16,7 @@ import {
   remainingCallMs,
 } from '../nvd-http/nvd-http-client.js';
 import { parseNvdResponse } from '../nvd-http/parse-nvd-response.js';
-import { rawNvdSourceResponseSchema } from './types.js';
+import { type RawNvdSource, rawNvdSourceResponseSchema } from './types.js';
 
 /**
  * Maps an NVD source identifier to its published contributor name, returning the identifier
@@ -34,7 +34,19 @@ export const passthroughSourceNames: SourceNameResolver = (identifier) => identi
  * paging would earn its complexity. A truncated page is logged, and the identifiers it left out
  * fall through as raw values like any other unknown.
  */
-const SOURCE_PAGE_SIZE = 1000;
+export const SOURCE_PAGE_SIZE = 1000;
+
+/** Keep email identifiers recognizable and resolve opaque identifiers when NVD names them. */
+export function indexSources(sources: RawNvdSource[]): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const source of sources) {
+    if (!source.name) continue;
+    for (const identifier of source.sourceIdentifiers ?? []) {
+      if (!identifier.includes('@')) names.set(identifier, source.name);
+    }
+  }
+  return names;
+}
 
 /** How long a loaded dictionary is served before the next lookup refetches it. */
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -133,19 +145,7 @@ export class NvdSourceService {
       );
 
       const sources = response.sources;
-      const names = new Map<string, string>();
-      for (const source of sources) {
-        if (!source.name) continue;
-        for (const identifier of source.sourceIdentifiers ?? []) {
-          /**
-           * An email identifier already names its contributor, so it is never indexed and always
-           * resolves to itself — `security@apache.org` stays the value a reader recognizes rather
-           * than becoming `Apache Software Foundation`.
-           */
-          if (identifier.includes('@')) continue;
-          names.set(identifier, source.name);
-        }
-      }
+      const names = indexSources(sources);
 
       const totalResults = response.totalResults;
       if (totalResults > sources.length) {

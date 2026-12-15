@@ -24,12 +24,14 @@ import {
 } from '@/mcp-server/tools/read-limit.js';
 import { BriefCveRecordSchema } from '@/mcp-server/tools/schemas/brief-cve.js';
 import { getNvdCveService } from '@/services/nvd-cve/nvd-cve-service.js';
+import { mirrorUnavailable, snapshotNotice } from '@/services/nvd-mirror/read.js';
 
 export const nvdSearchCves = tool('nvd_search_cves', {
   title: 'Search CVEs',
   description:
-    'Search CVEs by keyword, severity, CWE, publication or last-modified date, CISA KEV status, or the date CISA added a CVE to KEV. The primary discovery tool for vulnerability surveillance and triage workflows. pubDays, lastModDays, and kevDays expand to date pairs ending at call time; values over 120 days are clamped to the NVD maximum and reported in the response enrichment. A shorthand re-expands on every call, so page with the dates echoed in filtersApplied. Returns brief summaries — call nvd_get_cve for full detail on specific IDs. At least one filter is recommended; omitting all filters returns CVEs in default NVD index order (oldest first by CVE ID). Blank string filters are omitted with a notice; nonblank strings are trimmed.',
+    'Search CVEs by keyword, severity, CWE, publication or last-modified date, CISA KEV status, or the date CISA added a CVE to KEV. The primary discovery tool for vulnerability surveillance and triage workflows. pubDays, lastModDays, and kevDays expand to date pairs ending at call time; values over 120 days are clamped to the NVD maximum and reported in the response enrichment. A shorthand re-expands on every call, so page with the dates echoed in filtersApplied. Returns brief summaries — call nvd_get_cve for full detail on specific IDs. At least one filter is recommended; omitting all filters returns CVEs in default NVD index order (oldest first by publication date). Blank string filters are omitted with a notice; nonblank strings are trimmed.',
   annotations: { readOnlyHint: true, openWorldHint: false },
+  inputAliases: { query: 'keyword', keywordSearch: 'keyword', resultsPerPage: 'limit' },
 
   input: z.object({
     keyword: z
@@ -129,7 +131,7 @@ export const nvdSearchCves = tool('nvd_search_cves', {
       .string()
       .optional()
       .describe(
-        "Ignored blank filters and paging guidance: distinguishes no matches, an exhausted offset, and an inconsistent empty upstream page; on a partial page, names the next offset and, on the first page of a window a shorthand set, the filtersApplied dates to send in its place; past offset 0, flags a shorthand window re-expanded for this call and points to the first page's dates instead.",
+        "Local snapshot freshness, ignored blank filters and paging guidance. The page notice distinguishes no matches, an exhausted offset, and an inconsistent empty upstream page; on a partial page, names the next offset and, on the first page of a window a shorthand set, the filtersApplied dates to send in its place; past offset 0, flags a shorthand window re-expanded for this call and points to the first page's dates instead.",
       ),
   },
 
@@ -142,6 +144,7 @@ export const nvdSearchCves = tool('nvd_search_cves', {
   },
 
   errors: [
+    mirrorUnavailable,
     {
       reason: 'nvd_invalid_response',
       code: JsonRpcErrorCode.ServiceUnavailable,
@@ -390,6 +393,7 @@ export const nvdSearchCves = tool('nvd_search_cves', {
     const reexpanded = windowReexpandedNotice(windows.shorthands, input.offset);
     if (reexpanded) notices.push(reexpanded);
 
+    if (result.snapshot) notices.push(snapshotNotice(result.snapshot));
     if (notices.length > 0) ctx.enrich.notice(notices.join(' '));
     return { cves: result.cves };
   },

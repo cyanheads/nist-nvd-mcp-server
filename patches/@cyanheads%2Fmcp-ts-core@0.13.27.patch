@@ -1,0 +1,13 @@
+diff --git a/dist/linter/rules/format-parity-rules.js b/dist/linter/rules/format-parity-rules.js
+--- a/dist/linter/rules/format-parity-rules.js
++++ b/dist/linter/rules/format-parity-rules.js
+@@ -38,7 +38,8 @@
+  * recurse forever. Anything past it is reported via `format-parity-depth-limit`
+  * rather than passed.
+  */
+-const MAX_WALK_DEPTH = 8;
++// The array branch of cves[].ssvc[].decisionPoints[].<key>[] needs a string sentinel at depth 9.
++const MAX_WALK_DEPTH = 9;
+ /** Zod 4 stores the type discriminator at `_zod.def.type`. */
+ function zodTypeOf(schema) {
+     return zodDef(schema)?.type ?? '';

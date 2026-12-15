@@ -22,6 +22,41 @@
       "version": "0.4.1",
       "environmentVariables": [
         {
+          "name": "NVD_MIRROR_ENABLED",
+          "description": "Serve CVE lookups and searches from a completed SQLite snapshot.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "false"
+        },
+        {
+          "name": "NVD_MIRROR_PATH",
+          "description": "SQLite file created by mirror:init. Use an absolute path to share across sessions.",
+          "format": "string",
+          "isRequired": false,
+          "default": ".mirror/nvd.sqlite"
+        },
+        {
+          "name": "NVD_MIRROR_FALLBACK_LIVE",
+          "description": "Query NVD for unavailable snapshots, missing IDs and recent date windows.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
+        },
+        {
+          "name": "NVD_MIRROR_RECENT_DAYS_LIVE",
+          "description": "Use live fallback for date windows ending within this many days. Zero disables this rule.",
+          "format": "number",
+          "isRequired": false,
+          "default": "2"
+        },
+        {
+          "name": "NVD_MIRROR_REFRESH_CRON",
+          "description": "HTTP only. Server local time, with at least two hours between scheduled refreshes.",
+          "format": "string",
+          "isRequired": false,
+          "default": "0 */2 * * *"
+        },
+        {
           "name": "NVD_CLAMP_LIMITS",
           "description": "Clamp oversized reads to 2000 CVEs/events, 10000 CPEs, or 100 distinct CVE IDs. False restores rejection.",
           "format": "boolean",
@@ -60,6 +95,41 @@
       "runtimeHint": "npx",
       "version": "0.4.1",
       "environmentVariables": [
+        {
+          "name": "NVD_MIRROR_ENABLED",
+          "description": "Serve CVE lookups and searches from a completed SQLite snapshot.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "false"
+        },
+        {
+          "name": "NVD_MIRROR_PATH",
+          "description": "SQLite file created by mirror:init. Use an absolute path to share across sessions.",
+          "format": "string",
+          "isRequired": false,
+          "default": ".mirror/nvd.sqlite"
+        },
+        {
+          "name": "NVD_MIRROR_FALLBACK_LIVE",
+          "description": "Query NVD for unavailable snapshots, missing IDs and recent date windows.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
+        },
+        {
+          "name": "NVD_MIRROR_RECENT_DAYS_LIVE",
+          "description": "Use live fallback for date windows ending within this many days. Zero disables this rule.",
+          "format": "number",
+          "isRequired": false,
+          "default": "2"
+        },
+        {
+          "name": "NVD_MIRROR_REFRESH_CRON",
+          "description": "HTTP only. Server local time, with at least two hours between scheduled refreshes.",
+          "format": "string",
+          "isRequired": false,
+          "default": "0 */2 * * *"
+        },
         {
           "name": "NVD_CLAMP_LIMITS",
           "description": "Clamp oversized reads to 2000 CVEs/events, 10000 CPEs, or 100 distinct CVE IDs. False restores rejection.",

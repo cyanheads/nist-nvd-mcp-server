@@ -4,11 +4,7 @@ import { createCounter } from '@cyanheads/mcp-ts-core/utils';
 import { getServerConfig } from '@/config/server-config.js';
 
 type ReadTool =
-  | 'nvd_search_cves'
-  | 'nvd_audit_cpe'
-  | 'nvd_get_cve_history'
-  | 'nvd_search_cpes'
-  | 'nvd_get_cve';
+  'nvd_search_cves' | 'nvd_audit_cpe' | 'nvd_get_cve_history' | 'nvd_search_cpes' | 'nvd_get_cve';
 let clampCounter: ReturnType<typeof createCounter> | undefined;
 
 /** Advertises a maximum only when configured to reject oversized requests. */

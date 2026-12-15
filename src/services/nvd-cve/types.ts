@@ -81,7 +81,7 @@ const rawAffectedProductSchema = z.looseObject({
 });
 
 /** Raw CVE item from the NVD API response. */
-const rawCveItemSchema = z.looseObject({
+export const rawCveItemSchema = z.looseObject({
   affected: z
     .array(
       z.looseObject({

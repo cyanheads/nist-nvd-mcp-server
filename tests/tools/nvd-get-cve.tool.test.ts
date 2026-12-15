@@ -1379,6 +1379,73 @@ describe('nvdGetCve — joined cveIds strings and distinct IDs (issue #71)', () 
     expect(textOf(result)).toContain('**Requested:** 2');
   });
 
+  it.each<[string | string[]]>([
+    ['CVE 2021-44228,cve 2024 23225'],
+    ['CVE_2021_44228 CVE-2024 23225'],
+    ['cve_\t2021 --_44228\r\nCVE-2024-23225'],
+    [[' CVE 2021-44228 ', 'cve-2024 23225', 'CVE_2021_44228']],
+    [' ["CVE-2021-44228", "CVE-2024-23225"] '],
+    ['["cve 2021 44228", "CVE_2024_23225", "CVE-2021-44228"]'],
+  ])('canonicalizes complete lookup IDs in %j before deduplicating', async (cveIds) => {
+    const result = await runToolContract(nvdGetCve, { cveIds, brief: true });
+    expect(sentIds()).toEqual(['CVE-2021-44228,CVE-2024-23225']);
+    expect(result.structuredContent).toMatchObject({ requested: 2, returned: 2 });
+    expect(textOf(result)).toContain('## CVE-2021-44228');
+    expect(textOf(result)).toContain('## CVE-2024-23225');
+  });
+
+  it.each([
+    'CVE',
+    'CVE 2021',
+    'CVE,2021-44228',
+    'CVE 2021,44228',
+    'XCVE 2021 44228',
+    'CVE 2021 44228x',
+    'CVE-2021_44228',
+    'CVE 2021-123',
+    '["CVE-2021-44228"]x',
+    '[]',
+    '["CVE-2021-44228",1]',
+    '[["CVE-2021-44228"]]',
+    '["CVE 2021-44228 CVE-2024-23225"]',
+  ])('refuses incomplete IDs or invalid encoded arrays in %j', async (cveIds) => {
+    const result = await runToolContract(nvdGetCve, { cveIds });
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        data: {
+          reason: 'invalid_cve_id_format',
+          recovery: { hint: expect.stringContaining('CVE-YYYY') },
+        },
+      },
+    });
+    expect(textOf(result)).toContain('CVE-YYYY');
+    expect(fake.get).not.toHaveBeenCalled();
+  });
+
+  it.each(['CVE 2021-44228,bogus', '["CVE 2021-44228","bogus"]'])(
+    'quotes only the bad piece in %j',
+    async (cveIds) => {
+      const result = await runToolContract(nvdGetCve, { cveIds });
+      expect(result.structuredContent).toMatchObject({
+        error: { data: { reason: 'invalid_cve_id_format', cveId: 'bogus' } },
+      });
+      expect(textOf(result)).toContain('Invalid CVE ID format: "bogus".');
+      expect(fake.get).not.toHaveBeenCalled();
+    },
+  );
+
+  it('quotes a multi-ID array element exactly as supplied', async () => {
+    const element = 'CVE 2021-44228 CVE-2024-23225';
+    for (const cveIds of [[element], JSON.stringify([element])]) {
+      const result = await runToolContract(nvdGetCve, { cveIds });
+      expect(result.structuredContent).toMatchObject({
+        error: { data: { reason: 'invalid_cve_id_format', cveId: element } },
+      });
+      expect(textOf(result)).toContain(element);
+      expect(fake.get).not.toHaveBeenCalled();
+    }
+  });
+
   it('quotes only the malformed piece of a joined string and sends nothing', async () => {
     const result = await runToolContract(nvdGetCve, { cveIds: 'CVE-2021-44228,bogus' });
     expect(result.isError).toBe(true);
@@ -1465,9 +1532,25 @@ describe('nvdGetCve — joined cveIds strings and distinct IDs (issue #71)', () 
     beforeEach(() => {
       config = vi
         .spyOn(serverConfigModule, 'getServerConfig')
-        .mockReturnValue({ requestTimeoutMs: 10_000, clampLimits: false });
+        .mockReturnValue({ ...serverConfigModule.getServerConfig(), clampLimits: false });
     });
     afterEach(() => config.mockRestore());
+
+    it('checks the encoded array length before deduplication', async () => {
+      const ids = Array.from({ length: 101 }, () => 'CVE 2021-44228');
+      const result = await runToolContract(nvdGetCve, { cveIds: JSON.stringify(ids) });
+      expect(result.structuredContent).toMatchObject({
+        error: { data: { reason: 'too_many_cve_ids' } },
+      });
+      expect(textOf(result)).toContain('101');
+      expect(fake.get).not.toHaveBeenCalled();
+      const valid = await runToolContract(nvdGetCve, {
+        cveIds: JSON.stringify(ids.slice(1)),
+        brief: true,
+      });
+      expect(valid.structuredContent).toMatchObject({ requested: 1 });
+      expect(sentIds()).toEqual(['CVE-2021-44228']);
+    });
 
     it('rejects a string naming more than 100 distinct IDs before any request', async () => {
       const result = await runToolContract(nvdGetCve, { cveIds: distinctIds(101).join(',') });
@@ -1538,6 +1621,16 @@ describe('nvdGetCve — joined cveIds strings and distinct IDs (issue #71)', () 
       ['a long line ending in a break', (n: number) => `${'§1 x'.repeat(n / 4)}\ny`, false],
       ['breaks throughout', (n: number) => '  \r\n'.repeat(n / 4), false],
       ['an ID with a long digit run', (n: number) => `CVE-2021-${'4'.repeat(n)}`, true],
+      ['an alternate ID with a long digit run', (n: number) => `CVE 2021-${'4'.repeat(n)}`, true],
+      [
+        'incomplete alternate separators',
+        (n: number) => `CVE_2021${'-_\r\n'.repeat(n / 4)}123`,
+        false,
+      ],
+      ['incomplete ID prefixes', (n: number) => 'CVE '.repeat(n / 4), false],
+      ['nested JSON arrays', (n: number) => '['.repeat(n / 2) + ']'.repeat(n / 2), false],
+      ['unmatched JSON array brackets', (n: number) => '['.repeat(n), false],
+      ['encoded IDs', (n: number) => JSON.stringify([`CVE-2021 ${'4'.repeat(n)}`]), true],
       ['a long digit run with no closer', (n: number) => `CVE-2021-${'4'.repeat(n)}x`, false],
       [
         'distinct IDs joined by a comma and a space',

@@ -123,7 +123,7 @@ export function isNvdRequestRejected(err: unknown): err is McpError {
  * that much counts as spent: a turn that comes then sends nothing, and a load the deadline cut is
  * not mistaken for an NVD failure.
  */
-export function remainingCallMs(ctx: Context): number {
+export function remainingCallMs(ctx: Pick<Context, 'timestamp'>): number {
   const remainingMs = Date.parse(ctx.timestamp) + CALL_DEADLINE_MS - Date.now();
   return remainingMs > DEADLINE_TIMER_SKEW_MS ? remainingMs : 0;
 }
@@ -167,6 +167,9 @@ export interface NvdRequestBudget {
 /** One request attempt waiting in the pacing queue; calling it sends the request. */
 type QueuedAttempt = () => void;
 
+/** Background sync pages have their own deadline and do not belong to a tool request. */
+type RequestScope = Pick<Context, 'signal' | 'timestamp'> & { log: Pick<Context['log'], 'debug'> };
+
 export class NvdHttpClient {
   private readonly apiKey: string | undefined;
   private readonly timeoutMs: number;
@@ -193,7 +196,7 @@ export class NvdHttpClient {
   async get(
     endpoint: string,
     params: Record<string, string | number | boolean | undefined>,
-    ctx: Context,
+    ctx: RequestScope,
     budget?: NvdRequestBudget,
   ): Promise<unknown> {
     const deadlineMs = remainingCallMs(ctx);
@@ -329,7 +332,7 @@ export class NvdHttpClient {
   private async fetchOnce(
     endpoint: string,
     params: Record<string, string | number | boolean | undefined>,
-    ctx: Context,
+    ctx: RequestScope,
     signal: AbortSignal,
     mayWaitOutRateLimit: boolean,
     timeoutMs: number,

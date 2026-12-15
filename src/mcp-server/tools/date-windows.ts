@@ -13,10 +13,7 @@ import { z } from '@cyanheads/mcp-ts-core';
 import { validationError } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 
-/** NVD rejects a date range longer than this on every axis; exactly 120 days passes. */
-const MAX_WINDOW_DAYS = 120;
-
-const DAY_MS = 86_400_000;
+import { DAY_MS, MAX_WINDOW_DAYS, parseDateTime } from '@/services/nvd-cve/dates.js';
 
 const AXES = [
   { days: 'pubDays', start: 'pubStartDate', end: 'pubEndDate', label: 'Publication' },
@@ -40,19 +37,6 @@ export type DateField = Axis['start'] | Axis['end'];
 /** The accepted date form, as every date field description and `invalid_date_format` names it. */
 const DATE_FORM =
   'YYYY-MM-DDThh:mm[:ss[.fraction]] with an optional Z or ±hh:mm offset, e.g. 2024-01-01T00:00:00.000Z';
-
-/** NVD's widest offset: `+18:00` answers 200 and `+18:01` a 404; the negative side mirrors it. */
-const MAX_OFFSET_MINUTES = 18 * 60;
-
-/**
- * The date-time forms NVD answers, measured against the live API: a four-digit or signed six-digit
- * year, `T`, hours and minutes, optional seconds with an optional fraction of at most nine digits,
- * then an optional `Z` or `±hh:mm` offset of at most {@link MAX_OFFSET_MINUTES}, `T` and `Z` in
- * either case. NVD answers a date alone, a space separator, a colonless offset, a fraction past
- * nanoseconds, and every non-ISO shape with a 404.
- */
-const DATE_TIME =
-  /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:Z|([+-])(\d{2}):(\d{2}))?$/i;
 
 /** Input fields for the three date axes, spread into a tool's `input`. */
 export const dateWindowInput = {
@@ -269,7 +253,7 @@ export function resolveDateWindows(input: DateWindowInput, nowMs: number): DateW
 
 /**
  * Epoch milliseconds of `value`, the instant NVD reads it as: a value without an offset is UTC.
- * Throws `invalid_date_format` for anything outside {@link DATE_TIME} or off the calendar.
+ * Throws `invalid_date_format` for anything {@link parseDateTime} rejects.
  */
 function epochMs(field: DateField, value: string): number {
   const ms = parseDateTime(value);
@@ -279,40 +263,6 @@ function epochMs(field: DateField, value: string): number {
     });
   }
   return ms;
-}
-
-function parseDateTime(value: string): number | undefined {
-  const match = DATE_TIME.exec(value);
-  if (!match) return;
-  const [
-    ,
-    year = '',
-    month = '',
-    day = '',
-    hour = '',
-    minute = '',
-    second = '0',
-    fraction = '',
-    sign,
-    offsetHour = '0',
-    offsetMinute = '0',
-  ] = match;
-  // ECMAScript and ISO 8601 both refuse a negative year zero.
-  if (year === '-000000') return;
-  if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) return;
-  const offsetMinutes = Number(offsetHour) * 60 + Number(offsetMinute);
-  if (Number(offsetMinute) > 59 || offsetMinutes > MAX_OFFSET_MINUTES) return;
-
-  const date = new Date(0);
-  date.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
-  // A day the month lacks (February 30) rolls into the next month; NVD rejects it.
-  if (date.getUTCMonth() !== Number(month) - 1 || date.getUTCDate() !== Number(day)) return;
-  // Truncated to whole milliseconds, as `Date` truncates a longer fraction.
-  const millis = Number(fraction.slice(0, 3).padEnd(3, '0'));
-  date.setUTCHours(Number(hour), Number(minute), Number(second), millis);
-
-  const offsetMs = offsetMinutes * 60_000;
-  return date.getTime() + (sign === '-' ? offsetMs : -offsetMs);
 }
 
 /** `a`, `a and b`, `a, b, and c`. */

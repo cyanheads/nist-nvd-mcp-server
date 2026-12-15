@@ -3,6 +3,7 @@
 /.claude/
 /.agents/
 /framework-skills/
+/patches/
 /src/
 /scripts/
 /docs/
@@ -20,7 +21,12 @@
 /devcheck.config.json
 /logs/
 /.cache/
+/.mirror/
+/*.sqlite*
 /coverage/
+/.vitest/
+/node_modules/.vitest-cache/
+/.tsbuildinfo*
 /tests/
 /Dockerfile
 /bun.lock

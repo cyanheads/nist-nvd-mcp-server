@@ -45,6 +45,7 @@ yarn-error.log*
 # TYPESCRIPT & JAVASCRIPT
 # =============================================================================
 *.tsbuildinfo
+.tsbuildinfo.*
 .tscache/
 *.js.map
 *.mjs.map
@@ -145,6 +146,8 @@ out/
 *.log
 *.sql
 *.sqlite
+*.sqlite-*
+/.mirror/
 *.sqlite3
 logs/
 

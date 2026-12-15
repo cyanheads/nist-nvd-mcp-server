@@ -24,6 +24,17 @@ const configUrl = new URL('../../src/config/server-config.ts', import.meta.url).
 const cases = {
   explicit: { env: { NVD_API_KEY: 'fixture-key', NVD_REQUEST_TIMEOUT_MS: '1234' } },
   defaults: { cached: true },
+  mirror: {
+    env: {
+      NVD_MIRROR_ENABLED: 'true',
+      NVD_MIRROR_PATH: 'data/cves.sqlite',
+      NVD_MIRROR_REFRESH_CRON: '10 1 * * *',
+      NVD_MIRROR_FALLBACK_LIVE: 'false',
+      NVD_MIRROR_RECENT_DAYS_LIVE: '0',
+    },
+  },
+  invalidDays: { env: { NVD_MIRROR_RECENT_DAYS_LIVE: '-1' } },
+  invalidMirror: { env: { NVD_MIRROR_ENABLED: 'sometimes' } },
   disabled: { env: { NVD_CLAMP_LIMITS: 'false' } },
   file: { file: 'NVD_CLAMP_LIMITS=false\nNVD_REQUEST_TIMEOUT_MS=2345\n' },
   precedence: { env: { NVD_CLAMP_LIMITS: 'true' }, file: 'NVD_CLAMP_LIMITS=false\n' },
@@ -99,9 +110,29 @@ describe.each(['node', 'bun'])('%s server config', (runtime) => {
 
   it('defaults to clamping and caches the parsed configuration', () => {
     expect(results.defaults).toEqual({
-      config: { requestTimeoutMs: 10_000, clampLimits: true },
+      config: {
+        requestTimeoutMs: 10_000,
+        clampLimits: true,
+        mirrorEnabled: false,
+        mirrorPath: '.mirror/nvd.sqlite',
+        mirrorRefreshCron: '0 */2 * * *',
+        mirrorFallbackLive: true,
+        mirrorRecentDaysLive: 2,
+      },
       same: true,
     });
+  });
+
+  it('parses opt-in mirror settings and rejects invalid switches and days', () => {
+    expect(results.mirror.config).toMatchObject({
+      mirrorEnabled: true,
+      mirrorPath: 'data/cves.sqlite',
+      mirrorRefreshCron: '10 1 * * *',
+      mirrorFallbackLive: false,
+      mirrorRecentDaysLive: 0,
+    });
+    expect(results.invalidDays.error?.code).toBe(JsonRpcErrorCode.ConfigurationError);
+    expect(results.invalidMirror.error?.code).toBe(JsonRpcErrorCode.ConfigurationError);
   });
 
   it('parses an exported false without coercing its truthiness', () => {

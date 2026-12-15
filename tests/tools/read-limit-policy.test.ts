@@ -18,7 +18,7 @@ afterEach(() => {
 describe('read-limit policy', () => {
   it('advertises and enforces the ceiling only when clamping is disabled', () => {
     vi.spyOn(config, 'getServerConfig').mockReturnValue({
-      requestTimeoutMs: 10000,
+      ...config.getServerConfig(),
       clampLimits: false,
     });
     const schema = readLimitSchema(2000, 20);
@@ -28,7 +28,7 @@ describe('read-limit policy', () => {
   });
   it('records one counter increment and log per clamp with a bounded tool label', () => {
     vi.spyOn(config, 'getServerConfig').mockReturnValue({
-      requestTimeoutMs: 10000,
+      ...config.getServerConfig(),
       clampLimits: true,
     });
     const ctx = createMockContext();
