@@ -6,7 +6,7 @@
     "url": "https://github.com/cyanheads/nist-nvd-mcp-server",
     "source": "github"
   },
-  "version": "0.4.1",
+  "version": "0.4.2",
   "remotes": [
     {
       "type": "streamable-http",
@@ -19,7 +19,7 @@
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@cyanheads/nist-nvd-mcp-server",
       "runtimeHint": "npx",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "environmentVariables": [
         {
           "name": "NVD_MIRROR_ENABLED",
@@ -93,7 +93,7 @@
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@cyanheads/nist-nvd-mcp-server",
       "runtimeHint": "npx",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "environmentVariables": [
         {
           "name": "NVD_MIRROR_ENABLED",
