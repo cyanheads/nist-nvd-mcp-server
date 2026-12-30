@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.4.3](changelog/0.4.x/0.4.3.md) — 2026-12-30
+
+Aligns local CVE snapshot severity, KEV-date, and cutoff handling with NVD, adds input aliases to nvd_search_cpes and nvd_audit_cpe, hardens NVD HTTP error and redirect handling via fetchWithTimeout, and adopts mcp-ts-core 0.13.29.
+
 ## [0.4.2](changelog/0.4.x/0.4.2.md) — 2026-12-14
 
 CVE searches, lookups and resource reads can use a local SQLite snapshot with separate timestamps for coverage and sync completion.
