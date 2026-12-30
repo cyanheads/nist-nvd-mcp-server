@@ -50,6 +50,7 @@ export const nvdAuditCpe = tool('nvd_audit_cpe', {
   description:
     "Find all CVEs affecting a specific product and version using CPE (Common Platform Enumeration). Requires either an exact CPE name (cpeName) or a partial match string (virtualMatchString) with optional version range bounds. With cpeName, NVD scopes results to configurations where the product is directly vulnerable, not merely referenced as a dependency. Use nvd_search_cpes first to resolve the correct CPE string for a product. Narrow the audit server-side with kevOnly, an exact severity band, or publication, last-modified, or KEV-addition date windows; pubDays, lastModDays, and kevDays expand to date pairs ending at call time, values over 120 days are clamped and reported, and a shorthand re-expands on every call, so page with the dates echoed in filtersApplied. Returns full CVE records including current SSVC assessments, each score's supplier, and the affected products the CNA and any ADP state themselves.",
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  inputAliases: { versionStartIncluding: 'versionStart', versionEndIncluding: 'versionEnd' },
 
   input: z.object({
     cpeName: z
@@ -72,12 +73,16 @@ export const nvdAuditCpe = tool('nvd_audit_cpe', {
     versionStartType: z
       .enum(['including', 'excluding'])
       .default('including')
-      .describe('Whether the lower version bound is inclusive or exclusive.'),
+      .describe(
+        'Whether the lower version bound is inclusive or exclusive (default: including; set excluding with versionStart for an exclusive bound).',
+      ),
     versionEnd: z.string().optional().describe('Upper version bound. Requires virtualMatchString.'),
     versionEndType: z
       .enum(['including', 'excluding'])
       .default('including')
-      .describe('Whether the upper version bound is inclusive or exclusive.'),
+      .describe(
+        'Whether the upper version bound is inclusive or exclusive (default: including; set excluding with versionEnd for an exclusive bound).',
+      ),
     kevOnly: z
       .boolean()
       .default(false)

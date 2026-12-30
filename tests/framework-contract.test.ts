@@ -18,6 +18,7 @@
 import { z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nvdAuditCpe } from '@/mcp-server/tools/definitions/nvd-audit-cpe.tool.js';
 import { nvdGetCve } from '@/mcp-server/tools/definitions/nvd-get-cve.tool.js';
@@ -44,12 +45,17 @@ function firstText(result: { content: Array<{ type: string; text?: unknown }> })
 const cveServiceStub = () => ({
   searchCves: vi.fn().mockResolvedValue({ cves: [], totalResults: 0, returned: 0, offset: 0 }),
   fetchById: vi.fn().mockResolvedValue({ cves: [], returned: 0, requested: 1, missingIds: [] }),
-  auditCpe: vi.fn().mockResolvedValue({
+  auditCpe: vi.fn().mockImplementation(async (params: Record<string, unknown> = {}) => ({
     cves: [],
     totalResults: 0,
     returned: 0,
-    cpeName: 'cpe:2.3:a:apache:log4j:2.14.1:*:*:*:*:*:*:*',
-  }),
+    offset: (params.offset as number | undefined) ?? 0,
+    filteredCount: 0,
+    ...(typeof params.cpeName === 'string' ? { cpeName: params.cpeName } : {}),
+    ...(typeof params.virtualMatchString === 'string'
+      ? { virtualMatchString: params.virtualMatchString }
+      : {}),
+  })),
   getCveHistory: vi.fn().mockResolvedValue({
     cveId: 'CVE-2021-44228',
     changes: [],
@@ -60,7 +66,18 @@ const cveServiceStub = () => ({
 });
 
 const cpeServiceStub = () => ({
-  searchCpes: vi.fn().mockResolvedValue({ cpes: [], totalResults: 0, returned: 0, offset: 0 }),
+  searchCpes: vi.fn().mockImplementation(async (params: Record<string, unknown> = {}) => ({
+    cpes: [
+      {
+        cpeName: 'cpe:2.3:a:f5:nginx:1.25.0:*:*:*:*:*:*:*',
+        title: 'F5 NGINX 1.25.0',
+        deprecated: false,
+      },
+    ],
+    totalResults: 1,
+    returned: 1,
+    offset: (params.offset as number | undefined) ?? 0,
+  })),
 });
 
 describe('tool inputs are strict at the wire boundary', () => {
@@ -85,6 +102,83 @@ describe('tool inputs are strict at the wire boundary', () => {
     for (const key of ['keyword', 'limit']) expect(search).toHaveProperty(key);
     for (const alias of ['keywordSearch', 'query', 'resultsPerPage'])
       expect(search).not.toHaveProperty(alias);
+    const cpeSearch = z.toJSONSchema(nvdSearchCpes.input).properties ?? {};
+    expect(Object.keys(cpeSearch)).toEqual(['keyword', 'cpeMatchString', 'limit', 'offset']);
+    const audit = z.toJSONSchema(nvdAuditCpe.input).properties ?? {};
+    for (const key of ['versionStart', 'versionStartType', 'versionEnd', 'versionEndType']) {
+      expect(audit).toHaveProperty(key);
+    }
+    for (const alias of [
+      'versionStartIncluding',
+      'versionEndIncluding',
+      'versionStartExcluding',
+      'versionEndExcluding',
+    ]) {
+      expect(audit).not.toHaveProperty(alias);
+    }
+  });
+
+  /** Characterization: pre-existing nvd_search_cpes & nvd_audit_cpe wire transforms stay intact. */
+  it('preserves existing case-style, repair, and rejection behavior on CPE tools', async () => {
+    const cpeRes = await runToolContract(nvdSearchCpes, {
+      cpe_match_string: 'cpe:2.3:a:apache:http_server',
+      limit: '5',
+      offset: '2',
+      toolName: 'nvd_search_cpes',
+      intent: 'resolve cpe',
+    } as never);
+    expect(cpeRes.isError).toBeFalsy();
+    expect(cpeService.searchCpes).toHaveBeenCalledWith(
+      { cpeMatchString: 'cpe:2.3:a:apache:http_server', limit: 5, offset: 2 },
+      expect.anything(),
+    );
+
+    const rejectedPerPage = await runToolContract(nvdSearchCpes, {
+      keyword: 'nginx',
+      resultsPerPage: 2,
+    } as never);
+    expect(rejectedPerPage.isError).toBe(true);
+    expect(rejectedPerPage.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.InvalidParams, data: { reason: 'invalid_arguments' } },
+    });
+
+    const auditRes = await runToolContract(nvdAuditCpe, {
+      virtual_match_string: 'cpe:2.3:a:apache:http_server',
+      version_start: '2.4.49',
+      version_start_type: 'EXCLUDING',
+      version_end: '2.4.50',
+      version_end_type: 'INCLUDING',
+      toolName: 'nvd_audit_cpe',
+      intent: 'audit range',
+    } as never);
+    expect(auditRes.isError).toBeFalsy();
+    expect(cveService.auditCpe).toHaveBeenCalledWith(
+      expect.objectContaining({
+        virtualMatchString: 'cpe:2.3:a:apache:http_server',
+        versionStart: '2.4.49',
+        versionStartType: 'excluding',
+        versionEnd: '2.4.50',
+        versionEndType: 'including',
+      }),
+      expect.anything(),
+    );
+
+    for (const excludedKey of [
+      'versionStartExcluding',
+      'versionEndExcluding',
+      'version_start_excluding',
+      'version_end_excluding',
+    ]) {
+      const rejected = await runToolContract(nvdAuditCpe, {
+        virtualMatchString: 'cpe:2.3:a:apache:http_server',
+        [excludedKey]: '2.4.49',
+      } as never);
+      expect(rejected.isError).toBe(true);
+      expect(rejected.structuredContent).toMatchObject({
+        error: { code: JsonRpcErrorCode.InvalidParams, data: { reason: 'invalid_arguments' } },
+      });
+    }
+    expect(cveService.auditCpe).toHaveBeenCalledTimes(1);
   });
 
   it.each(lookupAliases)('routes %s as cveIds for strings and arrays', async (alias) => {
@@ -121,6 +215,152 @@ describe('tool inputs are strict at the wire boundary', () => {
     },
   );
 
+  const cpeKeywordAliases = [
+    'query',
+    'keywordSearch',
+    'product',
+    'keyword_search',
+    'KEYWORD_SEARCH',
+    'keyword-search',
+    'Product',
+    'QUERY',
+  ];
+
+  it.each(cpeKeywordAliases)(
+    'routes %s as keyword on nvd_search_cpes across both surfaces',
+    async (alias) => {
+      const result = await runToolContract(nvdSearchCpes, { [alias]: 'nginx', limit: 2 } as never);
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({
+        cpes: [{ cpeName: 'cpe:2.3:a:f5:nginx:1.25.0:*:*:*:*:*:*:*', title: 'F5 NGINX 1.25.0' }],
+        totalCount: 1,
+        returned: 1,
+        offset: 0,
+      });
+      const text = result.content
+        .filter((block) => block.type === 'text')
+        .map((block) => block.text)
+        .join('\n');
+      expect(text).toContain('F5 NGINX 1.25.0');
+      expect(text).toContain(escapeMarkdownInline('cpe:2.3:a:f5:nginx:1.25.0:*:*:*:*:*:*:*'));
+      expect(cpeService.searchCpes).toHaveBeenCalledWith(
+        { keyword: 'nginx', limit: 2, offset: 0 },
+        expect.anything(),
+      );
+    },
+  );
+
+  it('combines nvd_search_cpes keyword aliases with cpeMatchString, limit, and offset', async () => {
+    const result = await runToolContract(nvdSearchCpes, {
+      product: 'nginx',
+      cpeMatchString: 'cpe:2.3:a:f5:nginx',
+      limit: 5,
+      offset: 10,
+    } as never);
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({ totalCount: 1, returned: 1, offset: 10 });
+    expect(cpeService.searchCpes).toHaveBeenCalledWith(
+      {
+        keyword: 'nginx',
+        cpeMatchString: 'cpe:2.3:a:f5:nginx',
+        limit: 5,
+        offset: 10,
+      },
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    ['versionStartIncluding', 'versionEndIncluding'],
+    ['version_start_including', 'version_end_including'],
+    ['VERSION_START_INCLUDING', 'version-end-including'],
+  ] as const)(
+    'routes %s and %s as inclusive version bounds on nvd_audit_cpe',
+    async (startAlias, endAlias) => {
+      const target = 'cpe:2.3:a:apache:http_server';
+      const result = await runToolContract(nvdAuditCpe, {
+        virtualMatchString: target,
+        [startAlias]: '2.4.49',
+        [endAlias]: '2.4.50',
+        severity: 'CRITICAL',
+        kevOnly: true,
+        pubStartDate: '2021-10-01T00:00:00.000Z',
+        pubEndDate: '2021-11-01T00:00:00.000Z',
+        limit: 5,
+        offset: 2,
+      } as never);
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({
+        auditTarget: target,
+        totalCount: 0,
+        returned: 0,
+        offset: 2,
+        filtersApplied: {
+          severity: 'CRITICAL',
+          severityVersion: 'v3',
+          kevOnly: true,
+          pubStartDate: '2021-10-01T00:00:00.000Z',
+          pubEndDate: '2021-11-01T00:00:00.000Z',
+        },
+      });
+      const text = result.content
+        .filter((block) => block.type === 'text')
+        .map((block) => block.text)
+        .join('\n');
+      expect(text).toContain(target);
+      expect(text).toContain('severity=CRITICAL');
+      expect(cveService.auditCpe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          virtualMatchString: target,
+          versionStart: '2.4.49',
+          versionStartType: 'including',
+          versionEnd: '2.4.50',
+          versionEndType: 'including',
+          severity: 'CRITICAL',
+          severityVersion: 'v3',
+          kevOnly: true,
+          limit: 5,
+          offset: 2,
+        }),
+        expect.anything(),
+      );
+    },
+  );
+
+  it.each([
+    [
+      'versionStartIncluding with cpeName',
+      { cpeName: 'cpe:2.3:a:apache:http_server:2.4.49', versionStartIncluding: '2.4.49' },
+      'version_range_without_match_string',
+    ],
+    [
+      'versionEndIncluding with cpeName',
+      { cpeName: 'cpe:2.3:a:apache:http_server:2.4.50', versionEndIncluding: '2.4.50' },
+      'version_range_without_match_string',
+    ],
+    [
+      'version_start_including with cpeName',
+      { cpeName: 'cpe:2.3:a:apache:http_server:2.4.49', version_start_including: '2.4.49' },
+      'version_range_without_match_string',
+    ],
+    [
+      'versionStartIncluding without any CPE target',
+      { versionStartIncluding: '2.4.49' },
+      'missing_cpe_input',
+    ],
+  ] as const)(
+    'enforces handler validation when nvd_audit_cpe receives %s',
+    async (_label, args, reason) => {
+      const result = await runToolContract(nvdAuditCpe, args as never);
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        error: { code: JsonRpcErrorCode.ValidationError, data: { reason } },
+      });
+      expect(firstText(result as never)).toContain(reason);
+      expect(cveService.auditCpe).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     [nvdGetCve, { cveId: id, cveIds: id }],
     [nvdGetCve, { cve_id: id, ids: id }],
@@ -130,6 +370,7 @@ describe('tool inputs are strict at the wire boundary', () => {
     [nvdSearchCves, { limit: 1, resultsPerPage: 2 }],
     [nvdSearchCves, { resultsPerPage: 0 }],
     [nvdGetCve, { ids: [] }],
+    [nvdSearchCpes, { query: ['nginx'] }],
   ] as const)('rejects conflicting names or invalid values (%#)', async (definition, args) => {
     const result = await runToolContract(definition, args as never);
     expect(result.structuredContent).toMatchObject({
@@ -138,6 +379,85 @@ describe('tool inputs are strict at the wire boundary', () => {
     expect(firstText(result as never)).toContain('Invalid arguments');
     expect(cveService.fetchById).not.toHaveBeenCalled();
     expect(cveService.searchCves).not.toHaveBeenCalled();
+    expect(cveService.auditCpe).not.toHaveBeenCalled();
+    expect(cpeService.searchCpes).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [nvdSearchCpes, { keyword: 'nginx', query: 'nginx' }, 'keyword'],
+    [nvdSearchCpes, { keyword: 'nginx', product: 'nginx' }, 'keyword'],
+    [nvdSearchCpes, { keyword: 'nginx', keywordSearch: 'nginx' }, 'keyword'],
+    [nvdSearchCpes, { keyword: '', query: 'nginx' }, 'keyword'],
+    [nvdSearchCpes, { keyword: null, query: 'nginx' }, 'keyword'],
+    [nvdSearchCpes, { query: 'nginx', product: 'nginx' }, 'keyword'],
+    [nvdSearchCpes, { query: 'nginx', keywordSearch: 'apache' }, 'keyword'],
+    [nvdSearchCpes, { keyword_search: 'nginx', product: 'nginx' }, 'keyword'],
+    [nvdSearchCpes, { keyword_search: 'nginx', keywordSearch: 'nginx' }, 'keyword'],
+    [nvdSearchCpes, { QUERY: 'nginx', query: 'nginx' }, 'keyword'],
+    [
+      nvdAuditCpe,
+      {
+        virtualMatchString: 'cpe:2.3:a:apache:http_server',
+        versionStart: '2.4.49',
+        versionStartIncluding: '2.4.49',
+      },
+      'versionStart',
+    ],
+    [
+      nvdAuditCpe,
+      {
+        virtualMatchString: 'cpe:2.3:a:apache:http_server',
+        versionEnd: '2.4.50',
+        versionEndIncluding: '2.4.50',
+      },
+      'versionEnd',
+    ],
+    [
+      nvdAuditCpe,
+      {
+        virtualMatchString: 'cpe:2.3:a:apache:http_server',
+        versionStart: '2.4.49',
+        version_start_including: '2.4.49',
+      },
+      'versionStart',
+    ],
+    [
+      nvdAuditCpe,
+      {
+        virtualMatchString: 'cpe:2.3:a:apache:http_server',
+        versionStartIncluding: '2.4.49',
+        version_start_including: '2.4.49',
+      },
+      'versionStart',
+    ],
+    [
+      nvdAuditCpe,
+      {
+        virtualMatchString: 'cpe:2.3:a:apache:http_server',
+        versionEndIncluding: '2.4.50',
+        version_end_including: '2.4.50',
+      },
+      'versionEnd',
+    ],
+    [
+      nvdAuditCpe,
+      {
+        virtualMatchString: 'cpe:2.3:a:apache:http_server',
+        versionStart: '2.4.49',
+        versionStartIncluding: '2.4.48',
+      },
+      'versionStart',
+    ],
+  ] as const)('rejects alias collisions on CPE tools (%#)', async (definition, args, target) => {
+    const result = await runToolContract(definition, args as never);
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.InvalidParams, data: { reason: 'invalid_arguments' } },
+    });
+    const text = firstText(result as never);
+    expect(text).toMatch(new RegExp(`(is an alias of|are aliases of) ${target};`));
+    expect(cveService.auditCpe).not.toHaveBeenCalled();
+    expect(cpeService.searchCpes).not.toHaveBeenCalled();
   });
 
   /** Each tool with a minimally valid call, and the service method reaching the handler spends. */

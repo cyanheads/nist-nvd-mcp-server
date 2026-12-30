@@ -5,6 +5,7 @@
 
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nvdSearchCpes } from '@/mcp-server/tools/definitions/nvd-search-cpes.tool.js';
 import * as nvdCpeServiceModule from '@/services/nvd-cpe/nvd-cpe-service.js';
@@ -358,6 +359,22 @@ describe('nvdSearchCpes', () => {
     const entry = nvdSearchCpes.errors?.find((e) => e.reason === 'rate_limited');
     expect(entry?.code).toBe(JsonRpcErrorCode.RateLimited);
   });
+
+  // Characterization: a malformed whitespace cpeMatchString beside a valid keyword still fails invalid_cpe_format.
+  it('rejects a whitespace-only cpeMatchString alongside a valid keyword as invalid_cpe_format', async () => {
+    const result = await runToolContract(nvdSearchCpes, {
+      keyword: 'nginx',
+      cpeMatchString: '   ',
+    });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.ValidationError,
+        data: { reason: 'invalid_cpe_format' },
+      },
+    });
+    expect(mockService.searchCpes).not.toHaveBeenCalled();
+  });
 });
 
 /**
@@ -538,4 +555,188 @@ describe('nvdSearchCpes — NVD CPE rejection carries the declared contract (iss
       expect(text).not.toContain('Invalid CPE string');
     },
   );
+});
+
+describe('nvdSearchCpes — keyword trimming and empty-keyword handling', () => {
+  const mockClient = { get: vi.fn() };
+  const textOf = (result: Awaited<ReturnType<typeof runToolContract>>) =>
+    result.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('\n');
+
+  beforeEach(() => {
+    mockClient.get.mockReset();
+    mockClient.get.mockResolvedValue({
+      totalResults: 1,
+      products: [
+        {
+          cpe: {
+            cpeName: CPE_APACHE.cpeName,
+            titles: [{ lang: 'en', title: CPE_APACHE.title }],
+            deprecated: false,
+            lastModified: CPE_APACHE.lastModified,
+          },
+        },
+      ],
+    });
+    vi.spyOn(nvdHttpClientModule, 'getNvdHttpClient').mockReturnValue(
+      mockClient as unknown as ReturnType<typeof nvdHttpClientModule.getNvdHttpClient>,
+    );
+    vi.spyOn(nvdCpeServiceModule, 'getNvdCpeService').mockReturnValue(
+      new NvdCpeService({} as never, {} as never),
+    );
+  });
+
+  it.each([
+    ['canonical whitespace', { keyword: '   ' }],
+    ['canonical tabs/newlines', { keyword: '\t\n ' }],
+    ['query alias whitespace', { query: '   ' }],
+    ['product alias whitespace', { product: '   ' }],
+    ['keywordSearch alias whitespace', { keywordSearch: '   ' }],
+  ] as const)(
+    'rejects %s without cpeMatchString as missing_search_input before I/O',
+    async (_label, args) => {
+      const result = await runToolContract(nvdSearchCpes, args as never);
+      const hint =
+        'Provide at least one of keyword (e.g., "apache http server") or cpeMatchString (partial CPEv2.3 pattern).';
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.ValidationError,
+          data: { reason: 'missing_search_input', recovery: { hint } },
+        },
+      });
+      expect(textOf(result)).toContain(hint);
+      expect(mockClient.get).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [
+      'canonical whitespace keyword',
+      { keyword: '   ', cpeMatchString: 'cpe:2.3:a:apache:http_server' },
+    ],
+    ['canonical empty keyword', { keyword: '', cpeMatchString: 'cpe:2.3:a:apache:http_server' }],
+    ['query alias whitespace', { query: '   ', cpeMatchString: 'cpe:2.3:a:apache:http_server' }],
+  ] as const)(
+    'drops %s beside cpeMatchString and reports Ignored empty keyword. on both surfaces',
+    async (_label, args) => {
+      const result = await runToolContract(nvdSearchCpes, args as never);
+      expect(result.isError).toBeFalsy();
+      expect(mockClient.get).toHaveBeenCalledTimes(1);
+      expect(mockClient.get.mock.calls[0]?.[1]).toEqual({
+        resultsPerPage: 20,
+        startIndex: 0,
+        cpeMatchString: 'cpe:2.3:a:apache:http_server',
+      });
+      expect(result.structuredContent).toMatchObject({
+        cpes: [{ cpeName: CPE_APACHE.cpeName }],
+        totalCount: 1,
+        returned: 1,
+        offset: 0,
+        notice: 'Ignored empty keyword.',
+      });
+      const text = textOf(result);
+      expect(text).toContain('Ignored empty keyword.');
+      expect(text).toContain(escapeMarkdownInline(CPE_APACHE.cpeName));
+    },
+  );
+
+  it.each([
+    ['canonical padded keyword', { keyword: ' nginx ' }, 'nginx'],
+    ['product alias padded', { product: ' nginx ' }, 'nginx'],
+    ['query alias tabs/newlines', { query: '\tapache http server\n' }, 'apache http server'],
+  ] as const)(
+    'trims %s before sending keywordSearch upstream',
+    async (_label, args, expectedKeyword) => {
+      const result = await runToolContract(nvdSearchCpes, args as never);
+      expect(result.isError).toBeFalsy();
+      expect(mockClient.get).toHaveBeenCalledTimes(1);
+      expect(mockClient.get.mock.calls[0]?.[1]).toEqual({
+        resultsPerPage: 20,
+        startIndex: 0,
+        keywordSearch: expectedKeyword,
+      });
+      expect(result.structuredContent).not.toHaveProperty('notice');
+      expect(textOf(result)).toContain(escapeMarkdownInline(CPE_APACHE.cpeName));
+    },
+  );
+
+  it('combines Ignored empty keyword. with empty-result, past-end, and clamp+truncation notices', async () => {
+    const match = 'cpe:2.3:a:apache:http_server';
+
+    mockClient.get.mockResolvedValueOnce({ totalResults: 0, products: [] });
+    const emptyRes = await runToolContract(nvdSearchCpes, {
+      query: '   ',
+      cpeMatchString: match,
+    } as never);
+    const emptyNotice =
+      'Ignored empty keyword. No CPEs matched. Try a broader keyword or different spelling.';
+    expect(emptyRes.structuredContent).toMatchObject({
+      cpes: [],
+      totalCount: 0,
+      notice: emptyNotice,
+    });
+    expect(textOf(emptyRes)).toContain(emptyNotice);
+
+    mockClient.get.mockResolvedValueOnce({ totalResults: 12, products: [] });
+    const pastEndRes = await runToolContract(nvdSearchCpes, {
+      keyword: '   ',
+      cpeMatchString: match,
+      offset: 50,
+    });
+    const pastEndNotice =
+      'Ignored empty keyword. Offset 50 is past the end of the result set (12 total). Use a lower offset to page through results.';
+    expect(pastEndRes.structuredContent).toMatchObject({
+      cpes: [],
+      totalCount: 12,
+      offset: 50,
+      notice: pastEndNotice,
+    });
+    expect(textOf(pastEndRes)).toContain(pastEndNotice);
+
+    mockClient.get.mockResolvedValueOnce({
+      totalResults: 15_000,
+      products: [{ cpe: { cpeName: CPE_APACHE.cpeName, deprecated: false } }],
+    });
+    const clampedRes = await runToolContract(nvdSearchCpes, {
+      keyword: '   ',
+      cpeMatchString: match,
+      limit: 20_000,
+    });
+    const clampedNotice =
+      'Ignored empty keyword. Requested limit 20000 was clamped to 10000. Results truncated — 15000 entries match; set offset to 1 for the next page.';
+    expect(clampedRes.structuredContent).toMatchObject({
+      totalCount: 15_000,
+      returned: 1,
+      requestedLimit: 20_000,
+      effectiveLimit: 10_000,
+      notice: clampedNotice,
+    });
+    expect(textOf(clampedRes)).toContain(clampedNotice);
+  });
+
+  it.each([
+    ['canonical', { keyword: '   ', cpeMatchString: '   ' }],
+    ['query alias', { query: '   ', cpeMatchString: '   ' }],
+  ] as const)(
+    'keeps invalid_cpe_format when both %s keyword and cpeMatchString are whitespace-only',
+    async (_label, args) => {
+      const result = await runToolContract(nvdSearchCpes, args as never);
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.ValidationError,
+          data: { reason: 'invalid_cpe_format' },
+        },
+      });
+      expect(textOf(result)).toContain('cpe:2.3:');
+      expect(mockClient.get).not.toHaveBeenCalled();
+    },
+  );
+
+  it('documents ignored empty keyword in enrichment.notice description', () => {
+    expect(nvdSearchCpes.enrichment?.notice?.description).toContain('empty keyword');
+  });
 });

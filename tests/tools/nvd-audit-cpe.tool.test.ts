@@ -19,6 +19,14 @@ import { at } from '../support/at.js';
 import { expectLinearCost } from '../support/cpu-linearity.js';
 import { CVE_2021_3007, CVE_2024_23225, nvdFake } from '../support/nvd-affected-fixtures.js';
 
+/** Concatenate every text content block of a tool contract result. */
+function textOf(result: Awaited<ReturnType<typeof runToolContract>>): string {
+  return result.content
+    .filter((block) => block.type === 'text')
+    .map((block) => block.text)
+    .join('\n');
+}
+
 const FULL_CVE: CveRecord = {
   cveId: 'CVE-2021-44228',
   vulnStatus: 'Analyzed',
@@ -1214,11 +1222,6 @@ describe('nvdAuditCpe — server-side filters (issue #68)', () => {
   const FILTERED_ZERO =
     'No CVEs for this audit target match the applied filters (see filtersApplied) — this is not a clean audit. Widen or drop a filter; an unfiltered audit shows whether NVD holds any CVEs for the target.';
 
-  const textOf = (result: Awaited<ReturnType<typeof runToolContract>>) =>
-    result.content
-      .filter((block) => block.type === 'text')
-      .map((block) => block.text)
-      .join('\n');
   const noticeOf = (result: Awaited<ReturnType<typeof runToolContract>>) =>
     (result.structuredContent as { notice?: string }).notice;
   const sentParams = (call = 0) => mockClient.get.mock.calls[call]?.[1] as Record<string, unknown>;
@@ -1347,6 +1350,27 @@ describe('nvdAuditCpe — server-side filters (issue #68)', () => {
       for (const [key, value] of Object.entries(echoed)) expect(text).toContain(`${key}=${value}`);
     },
   );
+
+  /** Characterization: canonical versionStart/versionEnd with explicit excluding bounds reach NVD verbatim. */
+  it('sends canonical exclusive version bounds unchanged through the service', async () => {
+    const result = await runToolContract(nvdAuditCpe, {
+      virtualMatchString: 'cpe:2.3:a:apache:http_server',
+      versionStart: '2.4.49',
+      versionStartType: 'excluding',
+      versionEnd: '2.4.50',
+      versionEndType: 'excluding',
+    });
+    expect(result.isError).toBeFalsy();
+    expect(sentParams()).toEqual({
+      resultsPerPage: 20,
+      startIndex: 0,
+      virtualMatchString: 'cpe:2.3:a:apache:http_server',
+      versionStart: '2.4.49',
+      versionStartType: 'excluding',
+      versionEnd: '2.4.50',
+      versionEndType: 'excluding',
+    });
+  });
 
   it('reports a shorthand clamped to 120 days on both surfaces', async () => {
     const result = await runToolContract(nvdAuditCpe, { cpeName, pubDays: 200 });
@@ -1733,11 +1757,6 @@ describe('nvdAuditCpe — configuration nodes reach structuredContent and conten
  */
 describe('nvdAuditCpe — CNA/ADP statements reach both surfaces (issue #65)', () => {
   const cpeName = 'cpe:2.3:o:apple:macos:12.0.0:*:*:*:*:*:*:*';
-  const textOf = (result: Awaited<ReturnType<typeof runToolContract>>) =>
-    result.content
-      .filter((block) => block.type === 'text')
-      .map((block) => block.text)
-      .join('\n');
   const cvesOf = (result: Awaited<ReturnType<typeof runToolContract>>) =>
     (result.structuredContent as { cves: Array<Record<string, unknown>> }).cves;
 
@@ -1817,5 +1836,224 @@ describe('nvdAuditCpe — CNA/ADP statements reach both surfaces (issue #65)', (
     expect(lines).toContain(
       '  - v3.1 (Primary): 10 CRITICAL — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H',
     );
+  });
+});
+
+describe('nvdAuditCpe — version bound aliases and descriptions (issue #81)', () => {
+  const virtualMatchString = 'cpe:2.3:a:apache:http_server';
+  const mockClient = { get: vi.fn() };
+  const sentParams = (call = 0) => mockClient.get.mock.calls[call]?.[1] as Record<string, unknown>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-15T20:00:00.000Z'));
+    mockClient.get.mockReset();
+    mockClient.get.mockResolvedValue({
+      totalResults: 1,
+      vulnerabilities: [
+        {
+          cve: {
+            id: 'CVE-2021-41773',
+            vulnStatus: 'Analyzed',
+            published: '2021-10-05T09:15:00.000',
+            lastModified: '2023-11-06T03:18:00.000',
+            descriptions: [{ lang: 'en', value: 'Path traversal in Apache HTTP Server 2.4.49.' }],
+            metrics: {
+              cvssMetricV31: [
+                {
+                  type: 'Primary',
+                  cvssData: {
+                    baseScore: 7.5,
+                    baseSeverity: 'HIGH',
+                    vectorString: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N',
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    vi.spyOn(nvdHttpClientModule, 'getNvdHttpClient').mockReturnValue(
+      mockClient as unknown as ReturnType<typeof nvdHttpClientModule.getNvdHttpClient>,
+    );
+    vi.spyOn(nvdCveServiceModule, 'getNvdCveService').mockReturnValue(
+      new NvdCveService({} as never, {} as never),
+    );
+    vi.spyOn(nvdSourceServiceModule, 'getNvdSourceService').mockReturnValue({
+      getResolver: async () => nvdSourceServiceModule.passthroughSourceNames,
+    } as unknown as ReturnType<typeof nvdSourceServiceModule.getNvdSourceService>);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('clarifies versionStartType and versionEndType descriptions without changing schema shape', () => {
+    const properties = toJSONSchema(nvdAuditCpe.input).properties;
+    expect(properties).toBeDefined();
+    expect(properties).not.toHaveProperty('versionStartIncluding');
+    expect(properties).not.toHaveProperty('versionEndIncluding');
+    expect(properties).not.toHaveProperty('versionStartExcluding');
+    expect(properties).not.toHaveProperty('versionEndExcluding');
+
+    for (const [key, companion] of [
+      ['versionStartType', 'versionStart'],
+      ['versionEndType', 'versionEnd'],
+    ] as const) {
+      const prop = properties?.[key];
+      if (!prop || typeof prop !== 'object') {
+        expect.unreachable(`expected schema object for ${key}`);
+      }
+      expect(prop).toMatchObject({
+        type: 'string',
+        enum: ['including', 'excluding'],
+        default: 'including',
+      });
+      expect(prop.description).toContain('including');
+      expect(prop.description).toContain('excluding');
+      expect(prop.description).toContain(companion);
+    }
+  });
+
+  it.each([
+    ['camelCase aliases', { versionStartIncluding: '2.4.49', versionEndIncluding: '2.4.50' }],
+    ['snake_case variants', { version_start_including: '2.4.49', version_end_including: '2.4.50' }],
+  ] as const)(
+    'produces identical NVD params and both output surfaces for %s vs canonical bounds',
+    async (_label, aliasBounds) => {
+      const canonical = await runToolContract(nvdAuditCpe, {
+        virtualMatchString,
+        versionStart: '2.4.49',
+        versionEnd: '2.4.50',
+        limit: 5,
+      });
+      const aliased = await runToolContract(nvdAuditCpe, {
+        virtualMatchString,
+        ...aliasBounds,
+        limit: 5,
+      } as never);
+
+      expect(aliased.isError).toBeFalsy();
+      expect(sentParams(1)).toEqual(sentParams(0));
+      expect(sentParams(1)).toEqual({
+        resultsPerPage: 5,
+        startIndex: 0,
+        virtualMatchString,
+        versionStart: '2.4.49',
+        versionStartType: 'including',
+        versionEnd: '2.4.50',
+        versionEndType: 'including',
+      });
+      expect(aliased.structuredContent).toEqual(canonical.structuredContent);
+      expect(aliased.content).toEqual(canonical.content);
+      expect(textOf(aliased)).toContain('CVE-2021-41773');
+    },
+  );
+
+  it('handles empty result, past-end offset, and clamped partial page through version bound aliases', async () => {
+    mockClient.get.mockResolvedValueOnce({ totalResults: 0, vulnerabilities: [] });
+    const emptyRes = await runToolContract(nvdAuditCpe, {
+      virtualMatchString,
+      versionStartIncluding: '2.4.49',
+    } as never);
+    expect(emptyRes.isError).toBeFalsy();
+    expect(sentParams(0)).toEqual({
+      resultsPerPage: 20,
+      startIndex: 0,
+      virtualMatchString,
+      versionStart: '2.4.49',
+      versionStartType: 'including',
+    });
+    expect(emptyRes.structuredContent).toMatchObject({
+      cves: [],
+      totalCount: 0,
+      notice: expect.stringContaining('a clean audit, not a failed one'),
+    });
+    expect(textOf(emptyRes)).toContain('a clean audit, not a failed one');
+
+    mockClient.get.mockResolvedValueOnce({ totalResults: 10, vulnerabilities: [] });
+    const pastEnd = await runToolContract(nvdAuditCpe, {
+      virtualMatchString,
+      versionEndIncluding: '2.4.50',
+      offset: 20,
+    } as never);
+    expect(pastEnd.isError).toBeFalsy();
+    expect(sentParams(1)).toEqual({
+      resultsPerPage: 20,
+      startIndex: 20,
+      virtualMatchString,
+      versionEnd: '2.4.50',
+      versionEndType: 'including',
+    });
+    expect(pastEnd.structuredContent).toMatchObject({
+      cves: [],
+      totalCount: 10,
+      offset: 20,
+      notice: expect.stringContaining('past the end'),
+    });
+    expect(textOf(pastEnd)).toContain('past the end');
+
+    mockClient.get.mockResolvedValueOnce({
+      totalResults: 3000,
+      vulnerabilities: [
+        {
+          cve: {
+            id: 'CVE-2021-41773',
+            vulnStatus: 'Analyzed',
+            published: '2021-10-05T09:15:00.000',
+            lastModified: '2023-11-06T03:18:00.000',
+            descriptions: [{ lang: 'en', value: 'Path traversal.' }],
+          },
+        },
+      ],
+    });
+    const clamped = await runToolContract(nvdAuditCpe, {
+      virtualMatchString,
+      versionStartIncluding: '2.4.49',
+      versionEndIncluding: '2.4.50',
+      severity: 'HIGH',
+      kevOnly: true,
+      pubDays: 30,
+      limit: 3000,
+    } as never);
+    expect(clamped.isError).toBeFalsy();
+    expect(sentParams(2)).toMatchObject({
+      resultsPerPage: 2000,
+      startIndex: 0,
+      virtualMatchString,
+      versionStart: '2.4.49',
+      versionStartType: 'including',
+      versionEnd: '2.4.50',
+      versionEndType: 'including',
+      cvssV3Severity: 'HIGH',
+      hasKev: true,
+    });
+    expect(clamped.structuredContent).toMatchObject({
+      requestedLimit: 3000,
+      effectiveLimit: 2000,
+      notice: expect.stringContaining('Requested limit 3000 was clamped to 2000.'),
+    });
+    expect(textOf(clamped)).toContain('Requested limit 3000 was clamped to 2000.');
+  });
+
+  it('rejects versionStartIncluding with cpeName as version_range_without_match_string before I/O', async () => {
+    const result = await runToolContract(nvdAuditCpe, {
+      cpeName: 'cpe:2.3:a:apache:http_server:2.4.49',
+      versionStartIncluding: '2.4.49',
+    } as never);
+    const hint = 'Version range parameters require virtualMatchString';
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.ValidationError,
+        data: {
+          reason: 'version_range_without_match_string',
+          recovery: { hint: expect.stringContaining(hint) },
+        },
+      },
+    });
+    expect(textOf(result)).toContain(hint);
+    expect(mockClient.get).not.toHaveBeenCalled();
   });
 });

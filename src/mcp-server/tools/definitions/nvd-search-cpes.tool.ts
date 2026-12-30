@@ -23,6 +23,7 @@ export const nvdSearchCpes = tool('nvd_search_cpes', {
     'Use before nvd_audit_cpe to resolve the correct CPE name for a product — CPE strings are precise identifiers ' +
     '(e.g., cpe:2.3:a:apache:http_server:2.4.51:*:*:*:*:*:*:*) and must match exactly to audit the right product.',
   annotations: { readOnlyHint: true, openWorldHint: false },
+  inputAliases: { query: 'keyword', keywordSearch: 'keyword', product: 'keyword' },
 
   input: z.object({
     keyword: z
@@ -91,7 +92,7 @@ export const nvdSearchCpes = tool('nvd_search_cpes', {
       .string()
       .optional()
       .describe(
-        'Guidance when no CPEs matched, the offset ran past the result set, NVD returned an empty page inside a range it says has matches, or entries remain beyond this page.',
+        'Guidance when no CPEs matched, the offset ran past the result set, NVD returned an empty page inside a range it says has matches, or entries remain beyond this page. Also reports an empty keyword it ignored.',
       ),
   },
 
@@ -120,7 +121,7 @@ export const nvdSearchCpes = tool('nvd_search_cpes', {
     {
       reason: 'missing_search_input',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Neither keyword nor cpeMatchString was provided.',
+      when: 'Neither a non-empty keyword nor cpeMatchString was provided.',
       recovery:
         'Provide at least one of keyword (e.g., "apache http server") or cpeMatchString (partial CPEv2.3 pattern).',
     },
@@ -182,7 +183,11 @@ export const nvdSearchCpes = tool('nvd_search_cpes', {
   ],
 
   async handler(input, ctx) {
-    if (!input.keyword && !input.cpeMatchString) {
+    const trimmedKeyword = input.keyword?.trim();
+    const ignoredEmptyKeyword = trimmedKeyword === '';
+    const keyword = trimmedKeyword || undefined;
+
+    if (!keyword && !input.cpeMatchString) {
       throw ctx.fail(
         'missing_search_input',
         'At least one of keyword or cpeMatchString is required.',
@@ -197,7 +202,7 @@ export const nvdSearchCpes = tool('nvd_search_cpes', {
     }
 
     ctx.log.info('Searching CPE dictionary', {
-      keyword: input.keyword,
+      keyword,
       cpeMatchString: input.cpeMatchString,
       limit: input.limit,
       offset: input.offset,
@@ -205,12 +210,14 @@ export const nvdSearchCpes = tool('nvd_search_cpes', {
 
     const service = getNvdCpeService();
     const clamped = applyReadLimit(input.limit, 10000, 'nvd_search_cpes', ctx);
-    const notices: string[] = clamped.notice ? [clamped.notice] : [];
+    const notices: string[] = [];
+    if (ignoredEmptyKeyword) notices.push('Ignored empty keyword.');
+    if (clamped.notice) notices.push(clamped.notice);
     const result = await service.searchCpes(
       {
         limit: clamped.limit,
         offset: input.offset,
-        ...(input.keyword && { keyword: input.keyword }),
+        ...(keyword && { keyword }),
         ...(input.cpeMatchString && { cpeMatchString: input.cpeMatchString }),
       },
       ctx,
