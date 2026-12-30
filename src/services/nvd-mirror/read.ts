@@ -126,7 +126,10 @@ export function createSnapshotReader(
   config: Pick<ServerConfig, 'mirrorFallbackLive' | 'mirrorRecentDaysLive'>,
 ) {
   const { mirrorFallbackLive: fallback, mirrorRecentDaysLive: days } = config;
-  async function read<T>(ctx: Context, lookup: (db: SqliteHandle) => T) {
+  async function read<T>(
+    ctx: Context,
+    lookup: (db: SqliteHandle, throughMs: number) => T | undefined,
+  ) {
     if (ctx.signal.aborted) throw requestCancelled('NVD lookup cancelled.');
     try {
       const db = await mirror.raw();
@@ -137,10 +140,17 @@ export function createSnapshotReader(
             'SELECT through, completed_at FROM nvd_metadata JOIN mirror_sync_state USING(id) WHERE id=1',
           )
           .get();
-        if (!meta?.through || !meta.completed_at || !db.prepare('SELECT 1 FROM cves LIMIT 1').get())
+        const throughMs = meta?.through ? parseDateTime(meta.through) : undefined;
+        if (
+          throughMs === undefined ||
+          !meta?.completed_at ||
+          !db.prepare('SELECT 1 FROM cves LIMIT 1').get()
+        )
           throw unavailable();
+        const data = lookup(db, throughMs);
+        if (!data) return;
         return {
-          ...lookup(db),
+          ...data,
           snapshot: { snapshotThrough: meta.through, snapshotCompletedAt: meta.completed_at },
         };
       });
@@ -162,15 +172,15 @@ export function createSnapshotReader(
   }
   return {
     search(params: SearchCvesParams, ctx: Context) {
-      if (
-        fallback &&
-        days &&
-        [params.pubEndDate, params.lastModEndDate, params.kevEndDate].some(
-          (end) => end && instant(end) >= Date.now() - days * DAY_MS,
-        )
-      )
-        return;
-      return read(ctx, (db) => query(db, params));
+      const ends = [params.pubEndDate, params.lastModEndDate, params.kevEndDate]
+        .filter((end): end is string => Boolean(end))
+        .map(instant);
+      if (fallback && days && ends.some((end) => end >= Date.now() - days * DAY_MS)) return;
+      return read(ctx, (db, throughMs) => {
+        const pastCutoff = ends.some((end) => end > throughMs);
+        if (pastCutoff && fallback) return;
+        return { ...query(db, params), ...(pastCutoff && { pastCutoff }) };
+      });
     },
     async byId(ids: string[], resolveSources: boolean, ctx: Context) {
       const data = await read(ctx, (db) => {

@@ -6,6 +6,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { sqliteMirrorStore } from '@cyanheads/mcp-ts-core/mirror';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as config from '@/config/server-config.js';
@@ -18,6 +19,7 @@ import { getNvdHttpClient, initNvdHttpClient } from '@/services/nvd-http/nvd-htt
 import { refreshIfDue, scheduleRefresh } from '@/services/nvd-mirror/lifecycle.js';
 import { createSnapshotReader } from '@/services/nvd-mirror/read.js';
 import { createCveMirror } from '@/services/nvd-mirror/sync.js';
+import { inZone } from '../support/time-zone.js';
 
 const first = {
   id: 'CVE-2020-9999',
@@ -60,7 +62,9 @@ const second = {
     { lang: 'en', value: 'Blue green red' },
     { lang: 'es', value: 'Azul' },
   ],
-  metrics: { cvssMetricV31: [{ cvssData: { baseSeverity: 'HIGH', baseScore: 8 } }] },
+  metrics: {
+    cvssMetricV31: [{ type: 'Primary', cvssData: { baseSeverity: 'HIGH', baseScore: 8 } }],
+  },
   cisaExploitAdd: '2021-01-01',
   weaknesses: [{ source: 'id', description: [{ lang: 'en', value: 'CWE-79' }] }],
 };
@@ -125,8 +129,8 @@ describe('snapshot', () => {
           severity: 'HIGH',
           cweId: 'CWE-79',
           kevOnly: true,
-          kevStartDate: '2020-12-31T16:00-08:00',
-          kevEndDate: '2021-01-01T00:00Z',
+          kevStartDate: '2021-01-01T00:00-05:00',
+          kevEndDate: '2021-01-01T05:00Z',
         },
         [second.id],
         1,
@@ -429,7 +433,7 @@ describe('snapshot', () => {
     await refreshIfDue(mirror, signal);
     await mirror.close();
     mirror = createCveMirror(join(directory, 'test.sqlite'));
-    vi.setSystemTime(new Date('2025-01-06T01:59:59.999Z'));
+    vi.setSystemTime(new Date('2025-01-06T01:59:29.999Z'));
     await refreshIfDue(mirror, signal);
     expect(get).toHaveBeenCalledTimes(2);
     vi.setSystemTime(new Date('2025-01-06T02:00:00.000Z'));
@@ -607,5 +611,616 @@ describe('snapshot', () => {
     await mirror.runSync({ mode: 'refresh' });
     expect(get.mock.calls.slice(1).map((call) => call[1].startIndex)).toEqual([0, 1, 0]);
     expect((await mirror.status()).checkpoint).toBe('2025-01-05T12:00:00.000Z');
+  });
+
+  it('keeps undated and exact-cutoff searches on the local snapshot and warns on unavailable fallback', async () => {
+    const get = await seed();
+    vi.setSystemTime(new Date('2025-02-15T00:00:00Z'));
+    serve(true, 2);
+    const undated = await runToolContract(nvdSearchCves, { keyword: 'blue' });
+    expect(undated.structuredContent).toMatchObject({
+      totalCount: 2,
+      notice: expect.stringContaining('Local NVD snapshot through 2025-01-06T00:00:00.000Z'),
+    });
+    serve(true, 0);
+    for (const input of [
+      { pubStartDate: '2025-01-01T00:00:00Z', pubEndDate: '2025-01-06T00:00:00.000Z' },
+      { lastModStartDate: '2025-01-01T00:00:00Z', lastModEndDate: '2025-01-05T19:00:00-05:00' },
+      { kevStartDate: '2025-01-01T00:00:00Z', kevEndDate: '2025-01-06T00:00:00.000Z' },
+    ]) {
+      const exact = await runToolContract(nvdSearchCves, input);
+      expect(exact.structuredContent).toMatchObject({
+        notice: expect.stringContaining('Local NVD snapshot through 2025-01-06T00:00:00.000Z'),
+      });
+    }
+    expect(get).not.toHaveBeenCalled();
+
+    // Unavailable snapshot with fallback=false throws nvd_mirror_unavailable even on a past-cutoff window.
+    (await mirror.raw()).exec('DELETE FROM cves');
+    serve(false, 2);
+    const unavailable = await runToolContract(nvdSearchCves, {
+      pubStartDate: '2025-01-10T00:00:00Z',
+      pubEndDate: '2025-01-20T00:00:00Z',
+    });
+    expect(unavailable.structuredContent).toMatchObject({
+      error: { data: { reason: 'nvd_mirror_unavailable' } },
+    });
+
+    // Unavailable snapshot with fallback=true logs a warning and queries NVD live.
+    serve(true, 2);
+    get.mockResolvedValueOnce(page(0, 1, first));
+    const ctx = createMockContext({ errors: nvdSearchCves.errors });
+    const warn = vi.spyOn(ctx.log, 'warning');
+    await nvdSearchCves.handler(
+      nvdSearchCves.input.parse({
+        pubStartDate: '2025-01-10T00:00:00Z',
+        pubEndDate: '2025-01-20T00:00:00Z',
+      }),
+      ctx,
+    );
+    expect(warn).toHaveBeenCalledWith('Local NVD snapshot unavailable. Querying NVD directly.');
+    expect(get).toHaveBeenCalledOnce();
+  });
+
+  it('indexes only Primary deduplicated CVSS bands across v2/v3.0/v3.1/v4.0 (#78)', async () => {
+    const items = [
+      {
+        ...first,
+        id: 'CVE-2024-2021',
+        published: '2024-03-01T01:00:00.000',
+        metrics: {
+          cvssMetricV2: [
+            { type: 'Secondary', baseSeverity: 'MEDIUM', cvssData: { baseScore: 6.5 } },
+          ],
+          cvssMetricV31: [
+            {
+              type: 'Secondary',
+              cvssData: { version: '3.1', baseSeverity: 'MEDIUM', baseScore: 6.3 },
+            },
+            {
+              type: 'Primary',
+              cvssData: { version: '3.1', baseSeverity: 'CRITICAL', baseScore: 9.8 },
+            },
+          ],
+        },
+      },
+      {
+        ...first,
+        id: 'CVE-2023-49543',
+        published: '2024-03-01T02:00:00.000',
+        metrics: {
+          cvssMetricV31: [
+            {
+              type: 'Secondary',
+              cvssData: { version: '3.1', baseSeverity: 'CRITICAL', baseScore: 9.8 },
+            },
+          ],
+        },
+      },
+      {
+        ...first,
+        id: 'CVE-2023-52515',
+        published: '2024-03-01T03:00:00.000',
+        metrics: {
+          cvssMetricV31: [
+            {
+              type: 'Secondary',
+              cvssData: { version: '3.1', baseSeverity: 'CRITICAL', baseScore: 9.8 },
+            },
+            {
+              type: 'Primary',
+              cvssData: { version: '3.1', baseSeverity: 'HIGH', baseScore: 7.8 },
+            },
+          ],
+        },
+      },
+      {
+        ...first,
+        id: 'CVE-2018-11646',
+        published: '2018-06-01T01:00:00.000',
+        metrics: {
+          cvssMetricV30: [
+            {
+              type: 'Primary',
+              cvssData: { version: '3.0', baseSeverity: 'HIGH', baseScore: 7.5 },
+            },
+          ],
+        },
+      },
+      {
+        ...first,
+        id: 'CVE-2019-11898',
+        published: '2019-09-10T01:00:00.000',
+        metrics: {
+          cvssMetricV2: [{ type: 'Primary', baseSeverity: 'MEDIUM', cvssData: { baseScore: 6.5 } }],
+          cvssMetricV30: [
+            {
+              type: 'Secondary',
+              cvssData: { version: '3.0', baseSeverity: 'CRITICAL', baseScore: 9.9 },
+            },
+          ],
+          cvssMetricV31: [
+            {
+              type: 'Primary',
+              cvssData: { version: '3.1', baseSeverity: 'CRITICAL', baseScore: 9.9 },
+            },
+          ],
+        },
+      },
+      {
+        ...first,
+        id: 'CVE-2025-1804',
+        published: '2025-01-01T01:00:00.000',
+        metrics: {
+          cvssMetricV40: [
+            {
+              type: 'Secondary',
+              cvssData: { version: '4.0', baseSeverity: 'HIGH', baseScore: 7.3 },
+            },
+          ],
+        },
+      },
+      {
+        ...first,
+        id: 'CVE-2024-7450',
+        published: '2024-08-01T01:00:00.000',
+        metrics: {
+          cvssMetricV2: [
+            { type: 'Secondary', baseSeverity: 'MEDIUM', cvssData: { baseScore: 6.0 } },
+          ],
+          cvssMetricV30: [
+            {
+              type: 'Primary',
+              cvssData: { version: '3.0', baseSeverity: 'HIGH', baseScore: 8.8 },
+            },
+          ],
+          cvssMetricV31: [
+            {
+              type: 'Primary',
+              cvssData: { version: '3.1', baseSeverity: 'HIGH', baseScore: 8.8 },
+            },
+          ],
+          cvssMetricV40: [
+            {
+              type: 'Secondary',
+              cvssData: { version: '4.0', baseSeverity: 'MEDIUM', baseScore: 5.3 },
+            },
+            {
+              type: 'Primary',
+              cvssData: { version: '4.0', baseSeverity: 'HIGH', baseScore: 8.7 },
+            },
+          ],
+        },
+      },
+      {
+        ...first,
+        id: 'CVE-2024-9990',
+        published: '2024-08-02T01:00:00.000',
+        vulnStatus: 'Rejected',
+      },
+    ];
+    vi.spyOn(getNvdHttpClient(), 'get')
+      .mockResolvedValueOnce(sources)
+      .mockResolvedValueOnce(page(0, items.length, ...items));
+    await mirror.runSync({ mode: 'init' });
+
+    const idsFor = async (input: Record<string, unknown>) => {
+      const res = await runToolContract(nvdSearchCves, input);
+      return (res.structuredContent as { cves: Array<{ cveId: string }> }).cves.map((c) => c.cveId);
+    };
+
+    expect(await idsFor({ severity: 'CRITICAL', severityVersion: 'v3' })).toEqual([
+      'CVE-2019-11898',
+      'CVE-2024-2021',
+    ]);
+    const v3High = await runToolContract(nvdSearchCves, {
+      severity: 'HIGH',
+      severityVersion: 'v3',
+    });
+    expect(
+      (v3High.structuredContent as { cves: Array<{ cveId: string }> }).cves.map((c) => c.cveId),
+    ).toEqual(['CVE-2018-11646', 'CVE-2023-52515', 'CVE-2024-7450']);
+    // Mixed Primary HIGH + Secondary CRITICAL surfaces Primary HIGH in filteredSeverity on both surfaces.
+    expect(v3High.structuredContent).toMatchObject({
+      cves: expect.arrayContaining([
+        expect.objectContaining({
+          cveId: 'CVE-2023-52515',
+          severity: { label: 'CRITICAL', score: 9.8, fromVersion: '3.1' },
+          filteredSeverity: { label: 'HIGH', score: 7.8, fromVersion: '3.1' },
+        }),
+      ]),
+    });
+    expect(JSON.stringify(v3High.content)).toContain('HIGH (7.8) from CVSS 3.1');
+
+    expect(await idsFor({ severity: 'MEDIUM', severityVersion: 'v2' })).toEqual(['CVE-2019-11898']);
+    expect(await idsFor({ severity: 'HIGH', severityVersion: 'v4' })).toEqual(['CVE-2024-7450']);
+    expect(await idsFor({ severity: 'MEDIUM', severityVersion: 'v4' })).toEqual([]);
+
+    // Stored bands are deduplicated (CVE-2024-7450 had Primary v3.0 HIGH and v3.1 HIGH).
+    const db = await mirror.raw();
+    const bandsOf = db.prepare<{ bands: string }>('SELECT bands FROM cves WHERE id = ?');
+    expect(bandsOf.get('CVE-2024-7450')).toEqual({ bands: JSON.stringify(['v3HIGH', 'v4HIGH']) });
+    expect(bandsOf.get('CVE-2024-9990')).toEqual({ bands: JSON.stringify([]) });
+  });
+
+  it('indexes KEV dates at America/New_York midnight across EST, EDT, DST transitions, and host time zones (#78)', async () => {
+    const kevFixtures = [
+      { ...first, id: 'CVE-2021-1001', cisaExploitAdd: '2021-12-10' },
+      { ...first, id: 'CVE-2024-1002', cisaExploitAdd: '2024-07-09' },
+      { ...first, id: 'CVE-2024-1003', cisaExploitAdd: '2024-03-10' },
+      { ...first, id: 'CVE-2024-1004', cisaExploitAdd: '2024-03-11' },
+      { ...first, id: 'CVE-2024-1005', cisaExploitAdd: '2024-11-03' },
+      { ...first, id: 'CVE-2024-1006', cisaExploitAdd: '2024-11-04' },
+      { ...first, id: 'CVE-2024-1007', cisaExploitAdd: '2024-02-29' },
+      { ...first, id: 'CVE-2024-1008', cisaExploitAdd: '2024-02-30' },
+      { ...first, id: 'CVE-2024-1009', cisaExploitAdd: 'not-a-date' },
+      { ...first, id: 'CVE-2024-1010' },
+    ];
+
+    for (const zone of ['America/Los_Angeles', 'Asia/Tokyo', 'America/New_York']) {
+      await inZone(zone, async () => {
+        const subDir = mkdtempSync(join(tmpdir(), 'nvd-kev-tz-'));
+        const tzMirror = createCveMirror(join(subDir, 'tz.sqlite'));
+        try {
+          vi.spyOn(getNvdHttpClient(), 'get')
+            .mockResolvedValueOnce(sources)
+            .mockResolvedValueOnce(page(0, kevFixtures.length, ...kevFixtures));
+          await tzMirror.runSync({ mode: 'init' });
+          initNvdCveService(
+            {} as never,
+            {} as never,
+            createSnapshotReader(tzMirror, { mirrorFallbackLive: false, mirrorRecentDaysLive: 2 }),
+          );
+
+          const exactCheck = async (start: string, end: string, expected: string[]) => {
+            const res = await runToolContract(nvdSearchCves, {
+              kevStartDate: start,
+              kevEndDate: end,
+            });
+            expect(
+              (res.structuredContent as { cves: Array<{ cveId: string }> }).cves.map(
+                (c) => c.cveId,
+              ),
+            ).toEqual(expected);
+          };
+
+          // Winter EST (2021-12-10 -> 05:00:00.000Z)
+          await exactCheck('2021-12-10T04:59:59.000Z', '2021-12-10T04:59:59.999Z', []);
+          await exactCheck('2021-12-10T05:00:00.000Z', '2021-12-10T05:00:00.000Z', [
+            'CVE-2021-1001',
+          ]);
+          await exactCheck('2021-12-10T05:00:00.001Z', '2021-12-10T05:00:01.000Z', []);
+
+          // Summer EDT (2024-07-09 -> 04:00:00.000Z)
+          await exactCheck('2024-07-09T03:59:59.000Z', '2024-07-09T03:59:59.999Z', []);
+          await exactCheck('2024-07-09T04:00:00.000Z', '2024-07-09T04:00:00.000Z', [
+            'CVE-2024-1002',
+          ]);
+          await exactCheck('2024-07-09T04:00:00.001Z', '2024-07-09T05:00:00.000Z', []);
+
+          // Spring-forward (2024-03-10 -> 05:00Z, 2024-03-11 -> 04:00Z)
+          await exactCheck('2024-03-10T05:00:00.000Z', '2024-03-10T05:00:00.000Z', [
+            'CVE-2024-1003',
+          ]);
+          await exactCheck('2024-03-11T04:00:00.000Z', '2024-03-11T04:00:00.000Z', [
+            'CVE-2024-1004',
+          ]);
+
+          // Fall-back (2024-11-03 -> 04:00Z, 2024-11-04 -> 05:00Z)
+          await exactCheck('2024-11-03T04:00:00.000Z', '2024-11-03T04:00:00.000Z', [
+            'CVE-2024-1005',
+          ]);
+          await exactCheck('2024-11-04T05:00:00.000Z', '2024-11-04T05:00:00.000Z', [
+            'CVE-2024-1006',
+          ]);
+
+          // Leap day (2024-02-29 -> 05:00Z)
+          await exactCheck('2024-02-29T05:00:00.000Z', '2024-02-29T05:00:00.000Z', [
+            'CVE-2024-1007',
+          ]);
+
+          // Invalid and absent dates store NULL and are excluded from kevOnly.
+          const kevAll = await runToolContract(nvdSearchCves, { kevOnly: true, limit: 20 });
+          expect(kevAll.structuredContent).toMatchObject({ totalCount: 7 });
+        } finally {
+          await tzMirror.close();
+          rmSync(subDir, { recursive: true });
+        }
+      });
+    }
+  });
+
+  it('migrates a v1 database past the 1000-row chunk boundary to v2 while preserving metadata and FTS integrity (#78)', async () => {
+    const dbPath = join(directory, 'v1-upgrade.sqlite');
+    const v1Store = sqliteMirrorStore({
+      path: dbPath,
+      table: 'cves',
+      primaryKey: 'id',
+      columns: {
+        id: 'TEXT',
+        published: 'INTEGER',
+        modified: 'INTEGER',
+        kev: 'INTEGER',
+        rejected: 'INTEGER',
+        descriptions: 'TEXT',
+        weaknesses: 'TEXT',
+        bands: 'TEXT',
+        payload: 'TEXT',
+      },
+      fts: ['descriptions'],
+      indexes: [{ columns: ['published'] }, { columns: ['modified'] }, { columns: ['kev'] }],
+      version: 1,
+      migrations: [
+        {
+          version: 1,
+          up(db) {
+            db.exec(`CREATE TABLE IF NOT EXISTS nvd_metadata (id INTEGER PRIMARY KEY, names TEXT, scheduled INTEGER, through TEXT);
+              INSERT OR IGNORE INTO nvd_metadata(id) VALUES(1);
+              CREATE TABLE IF NOT EXISTS nvd_seen (id TEXT PRIMARY KEY);
+              CREATE TRIGGER IF NOT EXISTS keep_newer BEFORE UPDATE ON cves
+              WHEN new.modified < old.modified BEGIN SELECT RAISE(IGNORE); END;`);
+          },
+        },
+      ],
+    });
+
+    const totalRows = 1050;
+    const db1 = await v1Store.raw();
+    db1.transaction(() => {
+      const insert = db1.prepare(
+        'INSERT INTO cves (id, published, modified, kev, rejected, descriptions, weaknesses, bands, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      );
+      for (let i = 1; i <= totalRows; i++) {
+        const id = `CVE-2024-${String(10_000 + i)}`;
+        const isSummerKev = i === 1 || i === 1001 || i === totalRows;
+        const isWinterKev = i === 500 || i === 1000;
+        const cve = {
+          id,
+          published: '2024-03-01T00:00:00.000',
+          lastModified: '2025-01-05T00:00:00.000',
+          vulnStatus: 'Analyzed',
+          descriptions: [{ lang: 'en', value: `Migration sentinel token${i}` }],
+          metrics:
+            i === 1 || i === 1001 || i === totalRows
+              ? {
+                  cvssMetricV31: [
+                    {
+                      type: 'Secondary',
+                      cvssData: { version: '3.1', baseSeverity: 'CRITICAL', baseScore: 9.8 },
+                    },
+                    {
+                      type: 'Primary',
+                      cvssData: { version: '3.1', baseSeverity: 'HIGH', baseScore: 7.8 },
+                    },
+                  ],
+                }
+              : {
+                  cvssMetricV2: [
+                    { type: 'Secondary', baseSeverity: 'MEDIUM', cvssData: { baseScore: 6.5 } },
+                  ],
+                  cvssMetricV31: [
+                    {
+                      type: 'Secondary',
+                      cvssData: { version: '3.1', baseSeverity: 'CRITICAL', baseScore: 9.8 },
+                    },
+                  ],
+                },
+          ...(isSummerKev && { cisaExploitAdd: '2024-07-09' }),
+          ...(isWinterKev && { cisaExploitAdd: '2021-12-10' }),
+        };
+        const v1Bands = JSON.stringify(['v3CRITICAL', 'v3CRITICAL', 'v2MEDIUM']);
+        const v1Kev = isSummerKev
+          ? Date.parse('2024-07-09')
+          : isWinterKev
+            ? Date.parse('2021-12-10')
+            : null;
+        insert.run(
+          id,
+          Date.parse('2024-03-01T00:00:00.000Z'),
+          Date.parse('2025-01-05T00:00:00.000Z'),
+          v1Kev,
+          0,
+          `Migration sentinel token${i}`,
+          '[]',
+          v1Bands,
+          JSON.stringify(cve),
+        );
+      }
+      db1
+        .prepare('UPDATE nvd_metadata SET names = ?, scheduled = ?, through = ? WHERE id = 1')
+        .run(JSON.stringify([['id', 'Contributor']]), 123_456, '2025-01-06T00:00:00.000Z');
+      db1.prepare('INSERT INTO nvd_seen (id) VALUES (?)').run('CVE-2024-10001');
+      db1
+        .prepare(
+          `UPDATE mirror_sync_state SET status = 'complete', checkpoint = ?, completed_at = ?, total = ? WHERE id = 1`,
+        )
+        .run('2025-01-05T00:00:00.000Z', '2025-01-06T00:00:00.000Z', totalRows);
+    });
+    await v1Store.close();
+
+    const upgraded = createCveMirror(dbPath);
+    try {
+      const db2 = await upgraded.raw();
+      expect(
+        db2.prepare<{ version: number }>('SELECT MAX(version) AS version FROM schema_version').get()
+          ?.version,
+      ).toBe(2);
+
+      const readRow = (id: string) =>
+        db2
+          .prepare<{ bands: string; kev: number | null }>(
+            'SELECT bands, kev FROM cves WHERE id = ?',
+          )
+          .get(id);
+      for (const id of ['CVE-2024-10001', 'CVE-2024-11001', 'CVE-2024-11050']) {
+        expect(readRow(id)).toEqual({
+          bands: JSON.stringify(['v3HIGH']),
+          kev: Date.parse('2024-07-09T04:00:00.000Z'),
+        });
+      }
+      for (const id of ['CVE-2024-10500', 'CVE-2024-11000']) {
+        expect(readRow(id)).toEqual({
+          bands: JSON.stringify([]),
+          kev: Date.parse('2021-12-10T05:00:00.000Z'),
+        });
+      }
+
+      expect(
+        db2.prepare('SELECT names, scheduled, through FROM nvd_metadata WHERE id = 1').get(),
+      ).toEqual({
+        names: JSON.stringify([['id', 'Contributor']]),
+        scheduled: 123_456,
+        through: '2025-01-06T00:00:00.000Z',
+      });
+      expect(db2.prepare<{ id: string }>('SELECT id FROM nvd_seen').all()).toEqual([
+        { id: 'CVE-2024-10001' },
+      ]);
+      expect(await upgraded.status()).toMatchObject({
+        ready: true,
+        status: 'complete',
+        total: totalRows,
+        checkpoint: '2025-01-05T00:00:00.000Z',
+      });
+      expect(await upgraded.store.integrityCheck()).toEqual({
+        ok: true,
+        results: ['integrity_check: ok', 'cves_fts integrity-check: ok'],
+      });
+
+      initNvdCveService(
+        {} as never,
+        {} as never,
+        createSnapshotReader(upgraded, { mirrorFallbackLive: false, mirrorRecentDaysLive: 2 }),
+      );
+      expect(
+        (await runToolContract(nvdSearchCves, { keyword: 'token1050', severity: 'HIGH' }))
+          .structuredContent,
+      ).toMatchObject({ totalCount: 1, cves: [{ cveId: 'CVE-2024-11050' }] });
+      expect(
+        (await runToolContract(nvdSearchCves, { severity: 'CRITICAL' })).structuredContent,
+      ).toMatchObject({ totalCount: 0 });
+    } finally {
+      await upgraded.close();
+    }
+  });
+
+  it('routes windows ending past snapshot through live without logging an unavailable warning (#79)', async () => {
+    const get = await seed();
+    vi.setSystemTime(new Date('2025-01-25T00:00:00Z'));
+    serve(true, 2);
+    get.mockResolvedValue(page(0, 1, first));
+
+    const liveInputs = [
+      { pubStartDate: '2025-01-10T00:00:00Z', pubEndDate: '2025-01-20T00:00:00Z' },
+      { lastModStartDate: '2025-01-10T00:00:00Z', lastModEndDate: '2025-01-20T00:00:00Z' },
+      { kevStartDate: '2025-01-10T00:00:00Z', kevEndDate: '2025-01-20T00:00:00Z' },
+      { pubStartDate: '2024-12-01T00:00:00Z', pubEndDate: '2025-01-20T00:00:00Z' },
+      {
+        pubStartDate: '2025-01-01T00:00:00Z',
+        pubEndDate: '2025-01-06T00:00:00Z',
+        kevStartDate: '2025-01-01T00:00:00Z',
+        kevEndDate: '2025-01-10T00:00:00Z',
+      },
+      {
+        pubStartDate: '2025-01-01T00:00:00Z',
+        pubEndDate: '2025-01-05T19:00:00.001-05:00',
+      },
+    ];
+    for (const input of liveInputs) {
+      const ctx = createMockContext({ errors: nvdSearchCves.errors });
+      const warn = vi.spyOn(ctx.log, 'warning');
+      await nvdSearchCves.handler(nvdSearchCves.input.parse(input), ctx);
+      expect(warn).not.toHaveBeenCalled();
+    }
+    expect(get).toHaveBeenCalledTimes(liveInputs.length);
+
+    serve(true, 0);
+    const ctxZero = createMockContext({ errors: nvdSearchCves.errors });
+    const warnZero = vi.spyOn(ctxZero.log, 'warning');
+    await nvdSearchCves.handler(
+      nvdSearchCves.input.parse({
+        pubStartDate: '2025-01-01T00:00:00Z',
+        pubEndDate: '2025-01-06T00:00:00.001Z',
+      }),
+      ctxZero,
+    );
+    expect(warnZero).not.toHaveBeenCalled();
+    expect(get).toHaveBeenCalledTimes(liveInputs.length + 1);
+  });
+
+  it('discloses snapshot cutoff gaps on both surfaces when fallback is disabled (#79)', async () => {
+    const get = await seed();
+    vi.setSystemTime(new Date('2025-01-25T00:00:00Z'));
+    serve(false, 2);
+
+    const empty = await runToolContract(nvdSearchCves, {
+      pubStartDate: '2025-01-10T00:00:00Z',
+      pubEndDate: '2025-01-20T00:00:00Z',
+    });
+    const emptyNotice = (empty.structuredContent as { notice?: string }).notice ?? '';
+    expect(emptyNotice).toContain('cutoff');
+    expect(emptyNotice).toContain('2025-01-06T00:00:00.000Z');
+    expect(emptyNotice).not.toContain('No CVEs matched');
+    expect(emptyNotice).not.toContain('Try broadening');
+    expect(JSON.stringify(empty.content)).toContain('cutoff');
+    expect(JSON.stringify(empty.content)).not.toContain('No CVEs matched');
+
+    const partial = await runToolContract(nvdSearchCves, {
+      lastModStartDate: '2024-12-01T00:00:00Z',
+      lastModEndDate: '2025-01-20T00:00:00Z',
+    });
+    expect(partial.structuredContent).toMatchObject({
+      totalCount: 2,
+      returned: 2,
+      notice: expect.stringContaining('cutoff'),
+    });
+    expect(JSON.stringify(partial.content)).toContain('cutoff');
+    expect(JSON.stringify(partial.content)).toContain('2025-01-06T00:00:00.000Z');
+
+    const overrun = await runToolContract(nvdSearchCves, {
+      pubStartDate: '2020-01-01T00:00:00Z',
+      pubEndDate: '2020-01-10T00:00:00Z',
+      lastModStartDate: '2024-12-01T00:00:00Z',
+      lastModEndDate: '2025-01-20T00:00:00Z',
+      offset: 5,
+    });
+    const overrunNotice = (overrun.structuredContent as { notice?: string }).notice ?? '';
+    expect(overrunNotice).toContain('past the end');
+    expect(overrunNotice).toContain('cutoff');
+    expect(overrunNotice).toContain('2025-01-06T00:00:00.000Z');
+    expect(JSON.stringify(overrun.content)).toContain('past the end');
+    expect(JSON.stringify(overrun.content)).toContain('cutoff');
+
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('tolerates 30s cron jitter in refreshIfDue while still rejecting faster crons across restarts (#79)', async () => {
+    const signal = new AbortController().signal;
+    const get = await seed();
+    get
+      .mockResolvedValueOnce(sources)
+      .mockResolvedValueOnce(page(0, 0))
+      .mockResolvedValueOnce(sources)
+      .mockResolvedValueOnce(page(0, 0));
+
+    vi.setSystemTime(new Date('2025-01-06T00:00:00.012Z'));
+    await refreshIfDue(mirror, signal);
+    expect(get).toHaveBeenCalledTimes(2);
+
+    await mirror.close();
+    mirror = createCveMirror(join(directory, 'test.sqlite'));
+
+    for (const stamp of [
+      '2025-01-06T01:00:00.000Z',
+      '2025-01-06T01:59:00.000Z',
+      '2025-01-06T01:59:30.011Z',
+    ]) {
+      vi.setSystemTime(new Date(stamp));
+      await refreshIfDue(mirror, signal);
+    }
+    expect(get).toHaveBeenCalledTimes(2);
+
+    vi.setSystemTime(new Date('2025-01-06T02:00:00.005Z'));
+    await refreshIfDue(mirror, signal);
+    expect(get).toHaveBeenCalledTimes(4);
   });
 });

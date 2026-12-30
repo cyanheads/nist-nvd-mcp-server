@@ -8,6 +8,8 @@ import { schedulerService } from '@cyanheads/mcp-ts-core/utils';
 
 const JOB = 'nvd-cves';
 const INTERVAL_MS = 2 * 60 * 60 * 1000;
+/** Tolerate cron wake-up and SQLite open jitter while still gating faster (even per-minute) crons. */
+const JITTER_TOLERANCE_MS = 30_000;
 
 /** Reserve a tick atomically across restarts. Scheduled work never starts an initial load. */
 export async function refreshIfDue(mirror: Mirror, signal: AbortSignal) {
@@ -18,7 +20,7 @@ export async function refreshIfDue(mirror: Mirror, signal: AbortSignal) {
     .prepare(
       'UPDATE nvd_metadata SET scheduled=? WHERE id=1 AND (scheduled IS NULL OR scheduled<=?)',
     )
-    .run(now, now - INTERVAL_MS);
+    .run(now, now - (INTERVAL_MS - JITTER_TOLERANCE_MS));
   if (!reservation.changes) return;
   try {
     await mirror.runSync({ mode: 'refresh', signal });

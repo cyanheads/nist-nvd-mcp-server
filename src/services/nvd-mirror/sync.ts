@@ -11,9 +11,9 @@ import {
   type SyncPage,
   sqliteMirrorStore,
 } from '@cyanheads/mcp-ts-core/mirror';
-import { logger } from '@cyanheads/mcp-ts-core/utils';
+import { logger, requestContextService } from '@cyanheads/mcp-ts-core/utils';
 import { DAY_MS, MAX_WINDOW_DAYS, parseDateTime } from '../nvd-cve/dates.js';
-import { type RawCveItem, rawCveResponseSchema } from '../nvd-cve/types.js';
+import { type RawCveItem, rawCveItemSchema, rawCveResponseSchema } from '../nvd-cve/types.js';
 import { getNvdHttpClient } from '../nvd-http/nvd-http-client.js';
 import { parseNvdResponse } from '../nvd-http/parse-nvd-response.js';
 import { indexSources, SOURCE_PAGE_SIZE } from '../nvd-source/nvd-source-service.js';
@@ -36,9 +36,13 @@ function incomplete() {
 
 function request(signal: AbortSignal) {
   signal.throwIfAborted();
+  const { requestId, timestamp } = requestContextService.createRequestContext({
+    operation: 'nvd-mirror-sync',
+  });
   return {
+    requestId,
     signal,
-    timestamp: new Date().toISOString(),
+    timestamp,
     log: { debug: (message: string) => logger.debug(message) },
   };
 }
@@ -69,33 +73,97 @@ async function fetchNames(signal: AbortSignal) {
   return indexSources(sources);
 }
 
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MIGRATION_CHUNK_SIZE = 1000;
+const EASTERN_PARTS = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+const migrationPayloadSchema = rawCveItemSchema.pick({
+  metrics: true,
+  cisaExploitAdd: true,
+});
+
+const CVSS_BAND_KEYS = [
+  ['cvssMetricV2', 'v2'],
+  ['cvssMetricV30', 'v3'],
+  ['cvssMetricV31', 'v3'],
+  ['cvssMetricV40', 'v4'],
+] as const;
+
+/**
+ * NVD's `cvssV{2,3,4}Severity` filters match only `Primary` metrics: outer `baseSeverity` on
+ * v2 and `cvssData.baseSeverity` on v3.0/v3.1/v4.0. Deduplicate so repeated primaries store once.
+ */
+function extractBands(metrics: RawCveItem['metrics']): string[] {
+  const bands = new Set<string>();
+  for (const [key, version] of CVSS_BAND_KEYS) {
+    for (const metric of metrics?.[key] ?? []) {
+      if (metric.type !== 'Primary') continue;
+      const band =
+        key === 'cvssMetricV2'
+          ? (metric.baseSeverity ?? metric.cvssData?.baseSeverity)
+          : (metric.cvssData?.baseSeverity ?? metric.baseSeverity);
+      if (band) bands.add(version + band);
+    }
+  }
+  return [...bands];
+}
+
+/**
+ * Convert an NVD `cisaExploitAdd` date (`YYYY-MM-DD`) to `00:00:00.000` in `America/New_York`
+ * (`05:00Z` EST, `04:00Z` EDT), independent of host `TZ`. Probing `05:00:00Z` lands at `00:00` EST
+ * or `01:00` EDT — always on that calendar date and before the `02:00` DST transition — so spring-
+ * forward and fall-back days resolve cleanly. Returns `null` when absent or invalid.
+ */
+function easternMidnight(value: string | undefined): number | null {
+  if (!value) return null;
+  const match = ISO_DATE.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const target = new Date(0);
+  target.setUTCFullYear(year, month - 1, day);
+  if (
+    target.getUTCFullYear() !== year ||
+    target.getUTCMonth() !== month - 1 ||
+    target.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const targetUtcMs = target.getTime();
+  const probeMs = targetUtcMs + 5 * 60 * 60 * 1000;
+  const parts = EASTERN_PARTS.formatToParts(new Date(probeMs));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((p) => p.type === type)?.value);
+  const local = new Date(0);
+  local.setUTCFullYear(part('year'), part('month') - 1, part('day'));
+  local.setUTCHours(part('hour') % 24, part('minute'), part('second'), 0);
+  return targetUtcMs + (probeMs - local.getTime());
+}
+
 function row(cve: RawCveItem) {
   const published = cve.published && parseDateTime(cve.published);
   const modified = cve.lastModified && parseDateTime(cve.lastModified);
   if (!cve.id || typeof published !== 'number' || typeof modified !== 'number') throw incomplete();
-  const bands = [];
-  for (const [key, version] of [
-    ['cvssMetricV2', 'v2'],
-    ['cvssMetricV30', 'v3'],
-    ['cvssMetricV31', 'v3'],
-    ['cvssMetricV40', 'v4'],
-  ] as const) {
-    for (const metric of cve.metrics?.[key] ?? []) {
-      const band = metric.cvssData?.baseSeverity ?? metric.baseSeverity;
-      if (band) bands.push(version + band);
-    }
-  }
   return {
     id: cve.id,
     published,
     modified,
-    kev: cve.cisaExploitAdd ? Date.parse(cve.cisaExploitAdd) : null,
+    kev: easternMidnight(cve.cisaExploitAdd),
     rejected: Number(/^reject(?:ed)?$/i.test(cve.vulnStatus ?? '')),
     descriptions: (cve.descriptions ?? []).map((d) => d.value).join('\n'),
     weaknesses: JSON.stringify(
       cve.weaknesses?.flatMap((w) => w.description?.map((d) => d.value) ?? []) ?? [],
     ),
-    bands: JSON.stringify(bands),
+    bands: JSON.stringify(extractBands(cve.metrics)),
     payload: JSON.stringify(cve),
   };
 }
@@ -106,6 +174,7 @@ export function createCveMirror(path: string) {
     path,
     table: 'cves',
     primaryKey: 'id',
+    version: 2,
     columns: {
       id: 'TEXT',
       published: 'INTEGER',
@@ -144,6 +213,37 @@ export function createCveMirror(path: string) {
         END;
         CREATE TRIGGER IF NOT EXISTS keep_newer BEFORE UPDATE ON cves
         WHEN new.modified < old.modified BEGIN SELECT RAISE(IGNORE); END;`);
+        },
+      },
+      {
+        version: 2,
+        up(db) {
+          /**
+           * Recompute `bands` (Primary-only, deduplicated) and `kev` (America/New_York midnight)
+           * from `payload` in bounded rowid batches so a full catalog upgrades without loading
+           * every payload into memory at once. Guarded FTS triggers skip unchanged descriptions.
+           */
+          const select = db.prepare<{
+            rowid: number;
+            bands: string | null;
+            kev: number | null;
+            payload: string;
+          }>(
+            `SELECT rowid, bands, kev, payload FROM cves WHERE rowid > ? ORDER BY rowid LIMIT ${MIGRATION_CHUNK_SIZE}`,
+          );
+          const update = db.prepare('UPDATE cves SET bands = ?, kev = ? WHERE rowid = ?');
+          let lastRowId = Number.MIN_SAFE_INTEGER;
+          for (;;) {
+            const batch = select.all(lastRowId);
+            if (batch.length === 0) break;
+            for (const item of batch) {
+              const parsed = migrationPayloadSchema.parse(JSON.parse(item.payload));
+              const bands = JSON.stringify(extractBands(parsed.metrics));
+              const kev = easternMidnight(parsed.cisaExploitAdd);
+              if (bands !== item.bands || kev !== item.kev) update.run(bands, kev, item.rowid);
+              lastRowId = item.rowid;
+            }
+          }
         },
       },
     ],

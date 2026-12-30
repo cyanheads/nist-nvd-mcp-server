@@ -25,7 +25,7 @@ const ServerConfigSchema = z.object({
   mirrorFallbackLive: z
     .stringbool()
     .default(true)
-    .describe('Allow live reads for missing or recent coverage.'),
+    .describe('Allow live reads for missing, recent, or past-cutoff coverage.'),
   mirrorRecentDaysLive: z
     .string()
     .regex(/^\d+$/)

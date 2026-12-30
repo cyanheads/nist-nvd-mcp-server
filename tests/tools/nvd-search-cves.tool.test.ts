@@ -903,6 +903,72 @@ describe('nvdSearchCves — next-page notice (issue #36)', () => {
     expect(notice).toContain('past the end');
     expect(notice).not.toContain('truncated');
   });
+
+  it('replaces the empty-match notice with a cutoff-gap notice when pastCutoff is true on both surfaces (#79)', async () => {
+    const snapshot = {
+      snapshotThrough: '2025-01-01T00:00:00.000Z',
+      snapshotCompletedAt: '2025-01-01T00:05:00.000Z',
+    };
+    mockService.searchCves.mockResolvedValue({
+      cves: [],
+      totalResults: 0,
+      returned: 0,
+      offset: 0,
+      snapshot,
+      pastCutoff: true,
+    });
+    const result = await runToolContract(nvdSearchCves, {
+      pubStartDate: '2025-01-05T00:00:00Z',
+      pubEndDate: '2025-01-20T00:00:00Z',
+    });
+    const notice = (result.structuredContent as { notice?: string }).notice ?? '';
+    expect(notice).toContain('cutoff');
+    expect(notice).toContain(snapshot.snapshotThrough);
+    expect(notice).toContain(snapshot.snapshotCompletedAt);
+    expect(notice).not.toContain('No CVEs matched');
+    expect(resultText(result)).toContain('No CVEs returned.');
+    expect(resultText(result)).toContain('cutoff');
+    expect(resultText(result)).not.toContain('No CVEs matched');
+  });
+
+  it('appends a partial-coverage cutoff notice ahead of snapshotNotice for non-empty, truncated, and offset-overrun pages (#79)', async () => {
+    const snapshot = {
+      snapshotThrough: '2025-01-01T00:00:00.000Z',
+      snapshotCompletedAt: '2025-01-01T00:05:00.000Z',
+    };
+    for (const [page, input, expectedExtra] of [
+      [
+        { cves: [BRIEF_CVE], totalResults: 1, returned: 1, offset: 0, snapshot, pastCutoff: true },
+        { pubStartDate: '2024-12-01T00:00:00Z', pubEndDate: '2025-01-20T00:00:00Z' },
+        undefined,
+      ],
+      [
+        { cves: [BRIEF_CVE], totalResults: 5, returned: 1, offset: 0, snapshot, pastCutoff: true },
+        { pubStartDate: '2024-12-01T00:00:00Z', pubEndDate: '2025-01-20T00:00:00Z', limit: 1 },
+        'set offset to 1',
+      ],
+      [
+        { cves: [], totalResults: 2, returned: 0, offset: 5, snapshot, pastCutoff: true },
+        { pubStartDate: '2024-12-01T00:00:00Z', pubEndDate: '2025-01-20T00:00:00Z', offset: 5 },
+        'past the end',
+      ],
+      [
+        { cves: [], totalResults: 2, returned: 0, offset: 1, snapshot, pastCutoff: true },
+        { pubStartDate: '2024-12-01T00:00:00Z', pubEndDate: '2025-01-20T00:00:00Z', offset: 1 },
+        'Retry the query',
+      ],
+    ] as const) {
+      mockService.searchCves.mockResolvedValue(page);
+      const result = await runToolContract(nvdSearchCves, input);
+      const notice = (result.structuredContent as { notice?: string }).notice ?? '';
+      expect(notice).toContain('cutoff');
+      expect(notice).toContain(snapshot.snapshotThrough);
+      expect(notice.indexOf('cutoff')).toBeLessThan(notice.indexOf('Local NVD snapshot through'));
+      if (expectedExtra) expect(notice).toContain(expectedExtra);
+      expect(resultText(result)).toContain('cutoff');
+      expect(resultText(result)).toContain(snapshot.snapshotThrough);
+    }
+  });
 });
 
 /** A page of `returned` rows at `offset` out of `totalResults`. */
