@@ -37,14 +37,14 @@
         },
         {
           "name": "NVD_MIRROR_FALLBACK_LIVE",
-          "description": "Query NVD for unavailable snapshots, missing IDs and recent date windows.",
+          "description": "Query NVD for unavailable snapshots, missing IDs, recent date windows, and windows ending past the snapshot cutoff.",
           "format": "boolean",
           "isRequired": false,
           "default": "true"
         },
         {
           "name": "NVD_MIRROR_RECENT_DAYS_LIVE",
-          "description": "Use live fallback for date windows ending within this many days. Zero disables this rule.",
+          "description": "Use live fallback for date windows ending within this many days. Zero disables this wall-clock rule.",
           "format": "number",
           "isRequired": false,
           "default": "2"
@@ -111,14 +111,14 @@
         },
         {
           "name": "NVD_MIRROR_FALLBACK_LIVE",
-          "description": "Query NVD for unavailable snapshots, missing IDs and recent date windows.",
+          "description": "Query NVD for unavailable snapshots, missing IDs, recent date windows, and windows ending past the snapshot cutoff.",
           "format": "boolean",
           "isRequired": false,
           "default": "true"
         },
         {
           "name": "NVD_MIRROR_RECENT_DAYS_LIVE",
-          "description": "Use live fallback for date windows ending within this many days. Zero disables this rule.",
+          "description": "Use live fallback for date windows ending within this many days. Zero disables this wall-clock rule.",
           "format": "number",
           "isRequired": false,
           "default": "2"

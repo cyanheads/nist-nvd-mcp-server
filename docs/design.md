@@ -74,8 +74,8 @@ All three share a common HTTP layer with rate-limit queuing. A single `NvdHttpCl
 | `NVD_MIRROR_ENABLED` | No | Enable local CVE search, lookup and resource reads. Default false. |
 | `NVD_MIRROR_PATH` | No | SQLite file shared by the loader and server. Default `.mirror/nvd.sqlite` under the working directory. |
 | `NVD_MIRROR_REFRESH_CRON` | No | HTTP scheduler in local time. Default `0 */2 * * *`, at least two hours between scheduled starts. |
-| `NVD_MIRROR_FALLBACK_LIVE` | No | Allow live reads for unavailable or recent coverage. Default true. |
-| `NVD_MIRROR_RECENT_DAYS_LIVE` | No | Route windows overlapping the last two days to NVD by default. Zero disables recent-window routing. |
+| `NVD_MIRROR_FALLBACK_LIVE` | No | Allow live reads for unavailable, recent, or past-cutoff coverage. Default true. |
+| `NVD_MIRROR_RECENT_DAYS_LIVE` | No | Route windows overlapping the last two days to NVD by default. Zero disables wall-clock recent-window routing (windows ending past `snapshotThrough` still route live while fallback is enabled). |
 
 Server configuration loads the working-directory `.env` before parsing on both Node and Bun, preserves exported values, and caches the parsed configuration. Invalid switch values and unreadable env files fail as configuration errors; a missing `.env` is allowed.
 
@@ -87,7 +87,9 @@ A response cache cannot answer a new query during an outage. The opt-in mirror s
 
 The loader pages the initial catalog by `startIndex`. NVD returns records in publication order, so the last row of a page need not have the latest modification time. The refresh tracks the greatest observed `lastModified` and reads inclusive windows of at most 120 days. A resume cursor keeps the window bounds and page position together. Replaying a boundary is safe because each CVE ID identifies one row and an older revision cannot replace a newer one.
 
-Search, batch lookup and the CVE resource use a completed snapshot when enabled. By default, an unavailable snapshot, a recent date window or a missing ID sends the whole request to NVD. This keeps every row in a batch on the same source. With fallback disabled, an unavailable snapshot raises `nvd_mirror_unavailable`. An ID absent from a ready snapshot is a miss scoped to that snapshot. CPE dictionary search, CPE audit and history always use the live API.
+Search, batch lookup and the CVE resource use a completed snapshot when enabled. By default, an unavailable snapshot, a recent date window, a date window ending past `snapshotThrough` (even when `NVD_MIRROR_RECENT_DAYS_LIVE=0`), or a missing ID sends the whole request to NVD. This keeps every row in a batch on the same source. With fallback disabled, an unavailable snapshot raises `nvd_mirror_unavailable`; a ready snapshot still serves windows ending past `snapshotThrough` and discloses the cutoff gap in `notice` on both surfaces (replacing the unmatched-criteria message when empty). An ID absent from a ready snapshot is a miss scoped to that snapshot. CPE dictionary search, CPE audit and history always use the live API.
+
+The snapshot indexes only `Primary` CVSS severity bands (matching NVD's `cvssV2Severity`/`cvssV3Severity`/`cvssV4Severity` filters) and stores `cisaExploitAdd` at `America/New_York` midnight (`05:00:00.000Z` EST, `04:00:00.000Z` EDT). Scheduled HTTP refreshes allow a 30-second jitter tolerance on the two-hour floor so jittered `0 */2 * * *` ticks are not skipped while faster crons remain gated.
 
 The scan fixes its upper time bound before reading the first page. Snapshot notices and CVE resources distinguish that bound (`snapshotThrough`) from the wall clock when the last sync finished (`snapshotCompletedAt`). A long or resumed load can finish well after the last window it covers.
 
@@ -155,7 +157,7 @@ The window filters on the date CISA added a CVE to the catalog, which answers "w
 
 ### Severity filtering uses a single CVSS version per search
 
-The NVD API's `cvssV3Severity` and `cvssV4Severity` filters are mutually exclusive — you can only filter by one at a time, and they query the stored severity label for that version. Since most modern CVEs have v3.1 scores and v4.0 is emerging, the `severity` input on `nvd_search_cves` maps to `cvssV3Severity` by default with a `severityVersion` override for `v2` or `v4` when needed. All available CVSS version data is returned in the output regardless of which filter was applied.
+The NVD API's `cvssV3Severity` and `cvssV4Severity` filters are mutually exclusive — you can only filter by one at a time, and they query the stored `Primary` severity label for that version. Since most modern CVEs have v3.1 scores and v4.0 is emerging, the `severity` input on `nvd_search_cves` maps to `cvssV3Severity` by default with a `severityVersion` override for `v2` or `v4` when needed. All available CVSS version data is returned in the output regardless of which filter was applied; `filteredSeverity` on brief search rows reports the `Primary` score at the filtered version whenever it differs from the headline.
 
 ### CVSS score normalization in output
 
@@ -223,7 +225,7 @@ Batch lookup recognizes complete IDs before splitting a list on commas or whites
 
 ### Input aliases
 
-`tools/list` advertises the canonical keys. `nvd_get_cve` accepts `cveId`, `cve_id`, `cve`, `id`, `ids` and `cve_ids` for `cveIds`. `nvd_search_cves` accepts `query` and `keywordSearch` for `keyword`, and `resultsPerPage` for `limit`. Sending two names for one field fails with `invalid_arguments` before I/O, even if the values agree.
+`tools/list` advertises the canonical keys. `nvd_get_cve` accepts `cveId`, `cve_id`, `cve`, `id`, `ids` and `cve_ids` for `cveIds`. `nvd_search_cves` accepts `query` and `keywordSearch` for `keyword`, and `resultsPerPage` for `limit`. `nvd_search_cpes` accepts `query`, `keywordSearch`, and `product` (and case-style variants such as `keyword_search`) for `keyword`; `resultsPerPage` is not aliased there. `nvd_audit_cpe` accepts `versionStartIncluding` for `versionStart` and `versionEndIncluding` for `versionEnd` (and case-style variants such as `version_start_including` and `version_end_including`). `versionStartExcluding`, `versionEndExcluding`, and their case-style variants stay rejected because an alias only renames a key and cannot set `excluding`; because `inputAliases` rewrites before parsing without passing alias provenance to the handler, a mixed call combining `versionStartIncluding` with explicit `versionStartType: "excluding"` (or `versionEndIncluding` with `versionEndType: "excluding"`) executes as `excluding`. Sending two names for one field fails with `invalid_arguments` before I/O, even if the values agree.
 
 ### nvd_search_cves date convenience params
 
@@ -253,7 +255,7 @@ The NVD enforces sliding window rate limits (5 or 50 requests per 30-second wind
 
 **Response bodies remain inside the attempt lifetime.** The timeout and caller signal cover headers and body consumption. Caller cancellation propagates as `RequestCancelled` at every stage — before headers, mid-body, mid-backoff, queued, or held by `Retry-After`; an attempt outliving its timeout, or a call outliving its deadline, is `nvd_timeout`. A cancelled source-dictionary lookup leaves its cache cold. JSON parsing and endpoint-envelope validation happen after transport retries; malformed JSON or unusable envelopes raise nonretryable `nvd_invalid_response` rather than an empty success or a missing-record result. Optional source metadata can still fall back to raw identifiers when unavailable.
 
-Two transport reasons carry the retryable failures. `nvd_unavailable` (`ServiceUnavailable`) is an HTTP 5xx, or a network or body-read failure, after the client's retries; `nvd_timeout` (`Timeout`) is an attempt outliving its timeout or the call outliving its deadline, and its data carries the `endpoint`. Both are `retryable: true` and attach no recovery hint of their own, so each definition's declared recovery reaches the caller. Any other unexpected status stays unclassified.
+Two transport reasons carry the retryable failures. `nvd_unavailable` (`ServiceUnavailable`) is a retryable HTTP 5xx (excluding 501), or a network or body-read failure, after the client's retries; `nvd_timeout` (`Timeout`) is an attempt outliving its timeout or the call outliving its deadline, and its data carries the `endpoint`. Both are `retryable: true` and attach no recovery hint of their own, so each definition's declared recovery reaches the caller. Any other unexpected status (including 501) stays unclassified and non-retryable.
 
 All five tools and the CVE resource declare `nvd_invalid_response` (`ServiceUnavailable`), `nvd_request_blocked` (`Forbidden`), `nvd_unavailable`, `nvd_timeout`, and `nvd_invalid_api_key` (`ConfigurationError`) with recovery guidance. The `rate_limited` recovery tells the caller to wait and retry and leaves `NVD_API_KEY` to a server operator, since a caller cannot set it. Search also declares `nvd_request_rejected` with case-sensitive CWE forms and full datetime examples. The two CPE tools declare it too, for a 404 whose `message` does not name the CPE parameter: only one that names it (`cpeName` or `virtualMatchString` on the audit, `cpeMatchString` on the CPE search) becomes `invalid_cpe_format`, since the same 404 answers a date the audit sends and NVD sometimes names no parameter at all.
 
@@ -396,7 +398,7 @@ errors: [
 - `offset: number` — page offset used
 - `datesClamped?: { param, original, clamped }[]` — present when a `pubDays`/`lastModDays`/`kevDays` value was reduced to 120; `param` names the shorthand
 - `filtersApplied?: { keyword?, exactPhrase?, severity?, severityVersion?, cweId?, pubStartDate?, pubEndDate?, lastModStartDate?, lastModEndDate?, kevStartDate?, kevEndDate?, kevOnly?, noRejected? }` — effective filters sent to NVD, including explicit or expanded date windows for exact replay; absent when the query ran unfiltered
-- `notice?: string` — ignored blank filters, limit clamping, pagination guidance and snapshot coverage. String filters are trimmed; blank filters are omitted before companion checks. A next-page notice names the offset and, on the first page of a window a shorthand set, the `filtersApplied` dates to send in its place; past offset 0, a notice flags a shorthand window re-expanded for this call and names the first page's dates as the ones to send.
+- `notice?: string` — ignored blank filters, limit clamping, pagination guidance, snapshot coverage, and snapshot cutoff gaps when a date window extends past `snapshotThrough` with live fallback disabled (replacing the no-matches message when empty and flagging partial coverage when rows return). Text and date filters are trimmed; blank text and date filters are omitted with a notice before companion checks. A next-page notice names the offset and, on the first page of a window a shorthand set, the `filtersApplied` dates to send in its place; past offset 0, a notice flags a shorthand window re-expanded for this call and names the first page's dates as the ones to send.
 
 **Errors:**
 ```
@@ -442,8 +444,8 @@ errors: [
 **Input:**
 - `cpeName?: string` — versioned CPEv2.3 name (e.g., `"cpe:2.3:a:apache:http_server:2.4.51:*:*:*:*:*:*:*"`). When provided, `isVulnerable` is automatically added to the API request.
 - `virtualMatchString?: string` — partial CPE match pattern (e.g., `"cpe:2.3:a:apache:http_server:*"`). Use with version range params for range-based audits.
-- `versionStart?: string`, `versionStartType?: 'including' | 'excluding'` — lower version bound; requires `virtualMatchString`
-- `versionEnd?: string`, `versionEndType?: 'including' | 'excluding'` — upper version bound; requires `virtualMatchString`
+- `versionStart?: string`, `versionStartType?: 'including' | 'excluding'` — lower version bound (default `including`; set `excluding` with `versionStart` for an exclusive bound); requires `virtualMatchString`
+- `versionEnd?: string`, `versionEndType?: 'including' | 'excluding'` — upper version bound (default `including`; set `excluding` with `versionEnd` for an exclusive bound); requires `virtualMatchString`
 - `kevOnly?: boolean` — default `false`. Limits the audit to CVEs in the CISA KEV catalog, whenever CISA added them (sent as `hasKev`). A KEV window already returns only catalog members.
 - `severity?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'` / `severityVersion?: 'v2' | 'v3' | 'v4'` (default `v3`) — server-side filter to exactly this band at that CVSS version, as on `nvd_search_cves`. NVD matches the one band, not a floor, so `totalCount` and paging count that band alone; covering several bands takes one call per band. CRITICAL with `v2` fails `invalid_severity_for_version`.
 - `pubDays?` / `lastModDays?` / `kevDays?` and `pubStartDate?`/`pubEndDate?`, `lastModStartDate?`/`lastModEndDate?`, `kevStartDate?`/`kevEndDate?` — the same date windows as `nvd_search_cves`: same parser, grammar, 120-day maximum, clamping, and shorthand paging notices. Blank date fields are dropped with an `Ignored empty <fields>.` notice.
@@ -514,7 +516,7 @@ errors: [
 **Description:** Search the NVD CPE dictionary by keyword or partial match string. Returns CPE names, human-readable titles, and deprecation status. Use this tool to find the correct `cpeName` before calling `nvd_audit_cpe` — when multiple CPEs match a product name, review results and select the right one rather than guessing.
 
 **Input:**
-- `keyword?: string` — product name or vendor keyword (e.g., `"apache http server"`, `"openssl"`)
+- `keyword?: string` — product name or vendor keyword (e.g., `"apache http server"`, `"openssl"`). Trimmed; a blank `keyword` is ignored with an `Ignored empty keyword.` notice when `cpeMatchString` is present, or fails `missing_search_input` alone.
 - `cpeMatchString?: string` — partial CPEv2.3 pattern (e.g., `"cpe:2.3:a:apache:http_server"`)
 - `limit?: number` — max results (default 20, max 10000)
 - `offset?: number` — zero-based page offset, passed upstream as `startIndex`
@@ -530,13 +532,13 @@ At least one of `keyword` or `cpeMatchString` required.
 - `totalCount: number` — total matching dictionary entries before the limit
 - `returned: number` — entries in this response
 - `offset: number` — page offset used
-- `notice?: string` — nothing matched, the offset ran past the result set, or entries remain beyond this page (naming the offset that reaches them)
+- `notice?: string` — nothing matched, the offset ran past the result set, ignored empty keyword, or entries remain beyond this page (naming the offset that reaches them)
 
 **Errors:**
 ```
 errors: [
   { reason: 'missing_search_input', code: 'ValidationError',
-    when: 'Neither keyword nor cpeMatchString provided.',
+    when: 'Neither a non-empty keyword nor cpeMatchString was provided.',
     retryable: false },
   { reason: 'invalid_cpe_format', code: 'ValidationError',
     when: 'cpeMatchString does not start with "cpe:2.3:", or NVD rejected it as a malformed CPE parameter (HTTP 404). A merely truncated prefix is a legitimate partial match and returns an empty page instead.',

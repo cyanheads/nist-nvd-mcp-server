@@ -1,6 +1,6 @@
 # nist-nvd-mcp-server - Directory Structure
 
-Generated on: 2026-12-15 00:13:40
+Generated on: 2026-12-30 07:21:57
 
 ```text
 nist-nvd-mcp-server/
@@ -122,7 +122,7 @@ nist-nvd-mcp-server/
 │   └── tool-defs-analysis/
 │       └── SKILL.md
 ├── patches/
-│   └── @cyanheads%2Fmcp-ts-core@0.13.27.patch
+│   └── @cyanheads%2Fmcp-ts-core@0.13.29.patch
 ├── scripts/
 │   ├── build-changelog.ts
 │   ├── build.ts
@@ -138,7 +138,6 @@ nist-nvd-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
 ├── skills/

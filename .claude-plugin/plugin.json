@@ -39,13 +39,13 @@
     "NVD_MIRROR_FALLBACK_LIVE": {
       "type": "boolean",
       "title": "Allow live fallback",
-      "description": "Query NVD for unavailable snapshots, missing IDs and recent date windows.",
+      "description": "Query NVD for unavailable snapshots, missing IDs, recent date windows, and windows ending past the snapshot cutoff.",
       "default": true
     },
     "NVD_MIRROR_RECENT_DAYS_LIVE": {
       "type": "number",
       "title": "Recent days served live",
-      "description": "Use live fallback for date windows ending within this many days. Zero disables this rule.",
+      "description": "Use live fallback for date windows ending within this many days. Zero disables this wall-clock rule.",
       "default": 2
     },
     "NVD_MIRROR_REFRESH_CRON": {

@@ -7,7 +7,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.4.2-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/nist-nvd-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/nist-nvd-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/nist-nvd-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.4.2-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/nist-nvd-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.6.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/nist-nvd-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/nist-nvd-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.5.0-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -84,7 +84,8 @@ Oversized read limits clamp by default: 2000 for CVE search, audit, and history;
 
 ### `nvd_search_cpes` <sub>tool</sub>
 
-- Keyword search (e.g. `"apache http server"`) or a partial CPEv2.3 pattern via `cpeMatchString` — at least one required
+- Keyword search (e.g. `"apache http server"`) or a partial CPEv2.3 pattern via `cpeMatchString` — at least one non-empty input required (a blank `keyword` is ignored with a notice when `cpeMatchString` is provided, or fails `missing_search_input` alone)
+- `query`, `keywordSearch`, and `product` are aliases for `keyword`. Send one name per field.
 - Returns full CPE name, human-readable title, deprecation status, and superseding CPEs
 - Pagination via `limit` (up to 10,000, default 20) and `offset` — a vendor-level keyword can match tens of thousands of entries, so page rather than narrowing further
 - Use before `nvd_audit_cpe` to resolve the exact CPE name a product needs
@@ -94,7 +95,8 @@ Oversized read limits clamp by default: 2000 for CVE search, audit, and history;
 ### `nvd_audit_cpe` <sub>tool</sub>
 
 - Use `cpeName` for a specific version. NVD accepts a CPEv2.3 name through the version field, with optional trailing attributes. The server sends `isVulnerable` for this mode.
-- An unescaped `*` in the part, vendor, product or version fails with `invalid_cpe_format`. Choose a versioned name from `nvd_search_cpes` or send a pattern as `virtualMatchString` with optional inclusive or exclusive `versionStart` and `versionEnd` bounds.
+- An unescaped `*` in the part, vendor, product or version fails with `invalid_cpe_format`. Choose a versioned name from `nvd_search_cpes` or send a pattern as `virtualMatchString` with optional inclusive or exclusive `versionStart` and `versionEnd` bounds (`versionStartType` and `versionEndType` default to `including`; set `excluding` for exclusive bounds).
+- `versionStartIncluding` and `versionEndIncluding` are aliases for `versionStart` and `versionEnd`; send one name per bound (`versionStartExcluding` and `versionEndExcluding` are rejected).
 - Server-side filters, same forms as `nvd_search_cves`: `kevOnly`, an exact severity band (`severity` + `severityVersion`, CRITICAL requires v3 or v4), and the publication, last-modified, and KEV-addition date windows (`pubDays`/`lastModDays`/`kevDays` shorthands or explicit pairs). `totalCount` and paging count within them; the echoed dates in `filtersApplied` page a shorthand window
 - Client-side `severityMin` filters the fetched page by the highest severity band across all CVSS metrics; the headline still follows the highest numerical score. It can only remove what `limit` retrieved, composes with `severity` as AND, and leaves `totalCount` unchanged
 - A zero total under a server-side filter is reported as no match for the filters, not a clean audit; only an unfiltered zero reads as "no known vulnerabilities"
@@ -225,7 +227,7 @@ MCP_TRANSPORT_TYPE=http MCP_HTTP_PORT=3010 NVD_API_KEY=... bun run start:http
 
 ### Prerequisites
 
-- [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+).
+- [Bun v1.5.0](https://bun.sh/) or higher (or Node.js v24+).
 - Optional: [NVD API key](https://nvd.nist.gov/developers/request-an-api-key) — free, raises rate limit from 5 req/30s to 50 req/30s.
 
 ### Installation
@@ -264,8 +266,8 @@ cp .env.example .env
 | `NVD_CLAMP_LIMITS` | Clamp oversized reads to 2000 CVEs/events, 10000 CPEs, or 100 distinct CVE IDs. `false` restores schema maxima and rejection. | `true` |
 | `NVD_MIRROR_ENABLED` | Use a [local CVE snapshot](#local-cve-snapshot) for search, batch lookup and CVE resource reads. | `false` |
 | `NVD_MIRROR_PATH` | SQLite file. Relative paths resolve from the working directory. | `.mirror/nvd.sqlite` |
-| `NVD_MIRROR_FALLBACK_LIVE` | Allow those reads to use NVD when the snapshot is unavailable or the requested window is recent. | `true` |
-| `NVD_MIRROR_RECENT_DAYS_LIVE` | With live fallback enabled, send date windows overlapping the last N days to NVD. Set to `0` to disable this rule. | `2` |
+| `NVD_MIRROR_FALLBACK_LIVE` | Allow those reads to use NVD when the snapshot is unavailable, the requested window is recent, or it ends past the snapshot cutoff. | `true` |
+| `NVD_MIRROR_RECENT_DAYS_LIVE` | With live fallback enabled, send date windows overlapping the last N days to NVD. Set to `0` to disable this wall-clock rule (windows ending past the snapshot cutoff still route live while fallback is enabled). | `2` |
 | `NVD_MIRROR_REFRESH_CRON` | HTTP refresh schedule in the server’s local time. Scheduled refreshes start at least two hours apart. | `0 */2 * * *` |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http`. | `stdio` |
 | `MCP_HTTP_PORT` | Port for HTTP server. | `3010` |
@@ -296,7 +298,7 @@ For an npm install, use `npx --package=@cyanheads/nist-nvd-mcp-server nist-nvd-m
 
 Run `bun run mirror:refresh` to pick up modified records. HTTP mode schedules refreshes after the initial load. For stdio, schedule the command separately. Check the snapshot time before relying on an absence. CPE dictionary searches, CPE audits and revision history always use the live API, even with `NVD_MIRROR_FALLBACK_LIVE=false`.
 
-An incomplete or inaccessible snapshot, a recent date window or a missing ID sends the entire query to NVD by default. To restrict CVE search, lookup and resource reads to the snapshot, enable the mirror and set `NVD_MIRROR_FALLBACK_LIVE=false`. If no completed snapshot is available, these reads return `nvd_mirror_unavailable`.
+An incomplete or inaccessible snapshot, a recent date window, a date window ending past the snapshot cutoff, or a missing ID sends the entire query to NVD by default. To restrict CVE search, lookup and resource reads to the snapshot, enable the mirror and set `NVD_MIRROR_FALLBACK_LIVE=false`. If no completed snapshot is available, these reads return `nvd_mirror_unavailable`; if a ready snapshot predates a window's end, `nvd_search_cves` returns snapshot rows with a cutoff-gap notice instead of reporting no matches.
 
 Snapshot results show how far the sync read and when it finished. Look for both times in the tool’s `notice` or the resource’s `snapshotThrough` and `snapshotCompletedAt`. Use the first to assess coverage, especially after an interrupted run.
 
