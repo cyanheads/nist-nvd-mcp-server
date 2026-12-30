@@ -17,7 +17,7 @@ import {
   timeout,
   validationError,
 } from '@cyanheads/mcp-ts-core/errors';
-import { withRetry } from '@cyanheads/mcp-ts-core/utils';
+import { fetchWithTimeout, withRetry } from '@cyanheads/mcp-ts-core/utils';
 
 const NVD_BASE_URL = 'https://services.nvd.nist.gov/rest/json';
 
@@ -77,6 +77,12 @@ const NVD_MESSAGE_HEADER = 'message';
 
 /** NVD's `message` when the API key itself is the fault, not the request parameters. */
 const INVALID_API_KEY_MESSAGE = /^invalid\s+apikey/i;
+
+/**
+ * Maximum error-body bytes captured on non-2xx responses — large enough to include the
+ * Cloudflare 403 block marker while bounding memory on unexpected error documents.
+ */
+const ERROR_BODY_LIMIT = 16_384;
 
 /** Minimum gap between requests in milliseconds derived from window/limit. */
 function minGapMs(hasKey: boolean): number {
@@ -168,7 +174,9 @@ export interface NvdRequestBudget {
 type QueuedAttempt = () => void;
 
 /** Background sync pages have their own deadline and do not belong to a tool request. */
-type RequestScope = Pick<Context, 'signal' | 'timestamp'> & { log: Pick<Context['log'], 'debug'> };
+type RequestScope = Pick<Context, 'requestId' | 'signal' | 'timestamp'> & {
+  log: Pick<Context['log'], 'debug'>;
+};
 
 export class NvdHttpClient {
   private readonly apiKey: string | undefined;
@@ -354,63 +362,51 @@ export class NvdHttpClient {
     // sent nothing, so charging it a slot would delay the next live caller for no upstream cost.
     this.lastRequestAt = Date.now();
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
-    const onAbort = () => controller.abort();
-    signal.addEventListener('abort', onAbort, { once: true });
+    /**
+     * Pass the per-attempt timeout through `signal` as a `TimeoutError` rather than relying on
+     * `fetchWithTimeout`'s own `timeoutMs` alone: `fetchWithTimeout` treats its internal timeout
+     * during a non-2xx body capture as "keep the HTTP status", whereas an NVD 403 without
+     * `Retry-After` must inspect the body to distinguish a Cloudflare WAF block from a rate limit
+     * and must time out cleanly rather than stalling the shared pacing queue for 30 s.
+     */
+    const attemptController = new AbortController();
+    const attemptTimeoutReason = new DOMException(
+      `NVD request timed out after ${attemptTimeoutMs}ms.`,
+      'TimeoutError',
+    );
+    const timer = setTimeout(() => attemptController.abort(attemptTimeoutReason), attemptTimeoutMs);
+    const attemptSignal = AbortSignal.any([signal, attemptController.signal]);
 
     try {
-      const response = await fetch(url.toString(), {
+      const response = await fetchWithTimeout(url.toString(), remainingMs, ctx, {
         headers: this.buildHeaders(),
-        signal: controller.signal,
+        signal: attemptSignal,
+        redirect: 'error',
+        expectedStatuses: [403, 404],
+        errorHeaders: [NVD_MESSAGE_HEADER, 'content-type', 'retry-after'],
+        errorBodyLimit: ERROR_BODY_LIMIT,
       });
-
-      if (response.status === 403) {
-        if (!response.headers.has('Retry-After')) {
-          const text = await response.text();
-          const mediaType = response.headers
-            .get('Content-Type')
-            ?.split(';', 1)[0]
-            ?.trim()
-            .toLowerCase();
-          if (mediaType === 'text/html' && text.includes('Sorry, you have been blocked')) {
-            throw forbidden('NVD security layer blocked the request.', {
-              endpoint,
-              reason: 'nvd_request_blocked',
-              retryable: false,
-            });
-          }
-        }
-        throw this.rateLimitError(response, mayWaitOutRateLimit);
-      }
-
-      if (response.status === 404) {
-        throw this.rejectionFor(endpoint, response.headers.get(NVD_MESSAGE_HEADER));
-      }
-
-      if (!response.ok) {
-        /**
-         * Only a 5xx says NVD itself is failing, so only a 5xx tells the caller to wait and retry.
-         * Any other unexpected status stays unclassified: waiting cannot be shown to fix it.
-         */
-        throw serviceUnavailable(
-          `NVD API returned HTTP ${response.status}.`,
-          response.status >= 500
-            ? { endpoint, status: response.status, reason: UNAVAILABLE_REASON, retryable: true }
-            : { endpoint, status: response.status },
-        );
-      }
-
       return await response.text();
     } catch (err) {
       if (ctx.signal.aborted) throw requestCancelled(CANCELLED_MESSAGE, undefined, { cause: err });
-      if (controller.signal.aborted)
+      if (
+        attemptController.signal.aborted ||
+        signal.aborted ||
+        (err instanceof McpError && err.data?.errorSource === 'FetchTimeout')
+      ) {
         throw timeout(
           `NVD request timed out after ${attemptTimeoutMs}ms.`,
           { reason: TIMEOUT_REASON, endpoint, retryable: true },
           { cause: err },
         );
-      if (err instanceof McpError) throw err;
+      }
+      if (
+        err instanceof McpError &&
+        err.data?.errorSource === 'FetchHttpError' &&
+        typeof err.data.status === 'number'
+      ) {
+        throw this.classifyHttpError(endpoint, err.data.status, err.data, mayWaitOutRateLimit);
+      }
       throw serviceUnavailable(
         'NVD API network request or response body failed.',
         { endpoint, reason: UNAVAILABLE_REASON, retryable: true },
@@ -418,8 +414,62 @@ export class NvdHttpClient {
       );
     } finally {
       clearTimeout(timer);
-      signal.removeEventListener('abort', onAbort);
     }
+  }
+
+  /**
+   * Map a non-2xx `fetchWithTimeout` error onto NVD's domain error contract: Cloudflare WAF
+   * block vs. rate-limit queue hold on 403, API-key vs. parameter fault on 404, non-retryable
+   * refusal on unexpected redirects, and retryable `nvd_unavailable` on 5xx.
+   */
+  private classifyHttpError(
+    endpoint: string,
+    status: number,
+    data: Record<string, unknown>,
+    mayWaitOutRateLimit: boolean,
+  ): McpError {
+    const headers = data.headers as Record<string, string> | undefined;
+
+    if (status === 403) {
+      const hasRetryAfter = headers !== undefined && Object.hasOwn(headers, 'retry-after');
+      if (!hasRetryAfter) {
+        const body = typeof data.body === 'string' ? data.body : '';
+        const mediaType = headers?.['content-type']?.split(';', 1)[0]?.trim().toLowerCase();
+        if (mediaType === 'text/html' && body.includes('Sorry, you have been blocked')) {
+          return forbidden('NVD security layer blocked the request.', {
+            endpoint,
+            reason: 'nvd_request_blocked',
+            retryable: false,
+          });
+        }
+      }
+      return this.rateLimitError(data.retryAfter, mayWaitOutRateLimit);
+    }
+
+    if (status === 404) {
+      return this.rejectionFor(endpoint, headers?.[NVD_MESSAGE_HEADER]);
+    }
+
+    if (status >= 300 && status < 400) {
+      return serviceUnavailable(`NVD API returned unexpected redirect (HTTP ${status}).`, {
+        endpoint,
+        status,
+        retryable: false,
+      });
+    }
+
+    /**
+     * Only a retryable 5xx says NVD itself is transiently failing, so only those tell the caller
+     * (and `withRetry`) to wait and retry. Any other unexpected status — including 501 Not
+     * Implemented and unexpected 4xx — stays unclassified and non-retryable: waiting cannot be
+     * shown to fix it, and retrying burns rate-limit slots.
+     */
+    return serviceUnavailable(
+      `NVD API returned HTTP ${status}.`,
+      status >= 500 && status !== 501
+        ? { endpoint, status, reason: UNAVAILABLE_REASON, retryable: true }
+        : { endpoint, status, retryable: false },
+    );
   }
 
   /**
@@ -428,7 +478,7 @@ export class NvdHttpClient {
    * when the real fault is `NVD_API_KEY` sends the caller to fix the wrong thing — no correction
    * to the ID can succeed while the key is refused. Both are deterministic, so neither retries.
    */
-  private rejectionFor(endpoint: string, detail: string | null): McpError {
+  private rejectionFor(endpoint: string, detail?: string): McpError {
     if (detail && INVALID_API_KEY_MESSAGE.test(detail)) {
       const windowSec = RATE_LIMIT_WINDOW_MS / 1000;
       return configurationError(`NVD rejected the configured API key: ${detail}`, {
@@ -440,19 +490,21 @@ export class NvdHttpClient {
         },
       });
     }
-    return nvdRequestRejected(endpoint, detail ?? undefined);
+    return nvdRequestRejected(endpoint, detail);
   }
 
   /**
    * Build the 403 error and hold the queue until NVD's window resets, so every pending request —
    * not just this call's retry — stops firing into a limit that is already exceeded.
    */
-  private rateLimitError(response: Response, mayWaitOutRateLimit: boolean): McpError {
+  private rateLimitError(rawRetryAfter: unknown, mayWaitOutRateLimit: boolean): McpError {
     const windowSec = RATE_LIMIT_WINDOW_MS / 1000;
-    const header = Number(response.headers.get('Retry-After'));
     // Clamp to the documented window: a missing, unparseable, or oversized header must not
     // disable the backoff (NaN) or stall the queue past the caller's deadline.
-    const retryAfter = header > 0 ? Math.min(header, windowSec) : windowSec;
+    const retryAfter =
+      typeof rawRetryAfter === 'number' && rawRetryAfter > 0
+        ? Math.min(rawRetryAfter, windowSec)
+        : windowSec;
     this.backoffUntil = Date.now() + retryAfter * 1000;
 
     return rateLimited(`NVD rate limit exceeded. Retry after ${retryAfter}s.`, {

@@ -10,6 +10,9 @@
  * @module tests/services/nvd-http-client.test
  */
 
+import { createServer, type RequestListener } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { gzipSync, zstdCompressSync } from 'node:zlib';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -578,21 +581,24 @@ describe('NvdHttpClient', () => {
     },
   );
 
-  it('leaves an unexpected non-5xx status unclassified rather than telling the caller to wait', async () => {
-    const { mock } = stubFetch(() => new Response('', { status: 400 }));
+  it.each([400, 401, 501])(
+    'leaves unexpected HTTP %i unclassified and fails fast without retrying',
+    async (status) => {
+      const { mock } = stubFetch(() => new Response('', { status }));
 
-    const result = settled(
-      new NvdHttpClient(undefined, 10_000).get('cves/2.0', {}, createMockContext()),
-    );
-    await drainClock();
-    const err = (await result) as McpError;
+      const result = settled(
+        new NvdHttpClient(API_KEY, 10_000).get('cves/2.0', {}, createMockContext()),
+      );
+      await drainClock();
+      const err = (await result) as McpError;
 
-    expect(mock).toHaveBeenCalledTimes(2);
-    expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
-    expect(err.data).toMatchObject({ endpoint: 'cves/2.0', status: 400 });
-    expect(err.data).not.toHaveProperty('reason');
-    expect(err.data).not.toHaveProperty('retryable');
-  });
+      expect(mock).toHaveBeenCalledTimes(1);
+      expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
+      expect(err.data).toMatchObject({ endpoint: 'cves/2.0', status, retryable: false });
+      expect(err.data).not.toHaveProperty('reason');
+      expect(err.message).not.toContain('failed after');
+    },
+  );
 
   it('ends four 20 s attempt timeouts at the 55 s call deadline instead of after them', async () => {
     const { at, abortedAt } = stubSilentFetch();
@@ -1013,4 +1019,227 @@ describe('NvdHttpClient', () => {
       ]),
     );
   });
+
+  it('detects a Cloudflare 403 block marker past the default 500-byte error body cap', async () => {
+    const html = `<html><head><style>${'a{color:#000}'.repeat(350)}</style></head><body><h1>Sorry, you have been blocked</h1><p>${'x'.repeat(2_000)}</p></body></html>`;
+    const { at, mock } = stubFetch((index) =>
+      index === 0
+        ? new Response(html, {
+            status: 403,
+            headers: { 'Content-Type': 'text/html; charset=UTF-8' },
+          })
+        : new Response('{}'),
+    );
+    const client = new NvdHttpClient(API_KEY, 100);
+    const first = settled(client.get('cves/2.0', {}, createMockContext()));
+    const next = settled(client.get('cves/2.0', {}, createMockContext()));
+    await drainClock();
+
+    expect(await first).toMatchObject({
+      code: JsonRpcErrorCode.Forbidden,
+      data: { reason: 'nvd_request_blocked', retryable: false },
+    });
+    expect(await next).toEqual({});
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(gapBetween(at, 0, 1)).toBe(600);
+  });
+
+  it('parses an RFC 9110 HTTP-date Retry-After on 403 and holds the queue for that window', async () => {
+    // 15 seconds after the fake-timer epoch (2026-01-01T00:00:00Z).
+    const retryDate = 'Thu, 01 Jan 2026 00:00:15 GMT';
+    const { at } = stubFetch((index) =>
+      index === 0
+        ? new Response('', { status: 403, headers: { 'Retry-After': retryDate } })
+        : new Response('{"totalResults":0}', { status: 200 }),
+    );
+    const client = new NvdHttpClient(undefined, 10_000);
+
+    const first = settled(client.get('cves/2.0', {}, createMockContext()));
+    const second = settled(client.get('cves/2.0', {}, createMockContext()));
+    await drainClock();
+
+    expect(await first).toMatchObject({
+      code: JsonRpcErrorCode.RateLimited,
+      data: { reason: 'rate_limited', retryAfter: 15 },
+    });
+    expect(await second).toEqual({ totalResults: 0 });
+    expect(gapBetween(at, 0, 1)).toBe(15_000);
+  });
+
+  // On Bun >= 1.5, fetchWithTimeout requests raw compressed bytes (`decompress: false`) and
+  // decodes them itself so a cut-off gzip stream rejects as retryable `nvd_unavailable` rather
+  // than resolving short and failing JSON.parse as non-retryable `nvd_invalid_response`.
+  if ('bun' in process.versions) {
+    it('retries a truncated gzipped 200 body as nvd_unavailable under fake timers and succeeds on retry', async () => {
+      const fullPayload = gzipSync(Buffer.from('{"totalResults":1,"vulnerabilities":[]}'));
+      const truncatedPayload = fullPayload.subarray(0, fullPayload.length - 8);
+      const { mock } = stubFetch(
+        (index) =>
+          new Response(index === 0 ? truncatedPayload : fullPayload, {
+            status: 200,
+            headers: { 'Content-Encoding': 'gzip' },
+          }),
+      );
+      const client = new NvdHttpClient(API_KEY, 5_000);
+
+      const pending = settled(client.get('cves/2.0', {}, createMockContext(), { maxRetries: 1 }));
+      await drainClock();
+
+      expect(await pending).toEqual({ totalResults: 1, vulnerabilities: [] });
+      expect(mock).toHaveBeenCalledTimes(2);
+      const firstInit = mock.mock.calls[0]?.[1] as
+        | (RequestInit & { decompress?: boolean })
+        | undefined;
+      expect(firstInit?.decompress).toBe(false);
+    });
+
+    it('exhausts retries on repeated truncated gzipped 200 bodies as retryable nvd_unavailable', async () => {
+      const fullPayload = gzipSync(Buffer.from('{"totalResults":1,"vulnerabilities":[]}'));
+      const truncatedPayload = fullPayload.subarray(0, fullPayload.length - 8);
+      const { mock } = stubFetch(
+        () =>
+          new Response(truncatedPayload, {
+            status: 200,
+            headers: { 'Content-Encoding': 'gzip' },
+          }),
+      );
+      const client = new NvdHttpClient(API_KEY, 5_000);
+
+      const pending = settled(client.get('cves/2.0', {}, createMockContext(), { maxRetries: 1 }));
+      await drainClock();
+      const err = (await pending) as McpError;
+
+      expect(mock).toHaveBeenCalledTimes(2);
+      expect(err).toBeInstanceOf(McpError);
+      expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
+      expect(err.data).toMatchObject({
+        reason: 'nvd_unavailable',
+        retryable: true,
+        endpoint: 'cves/2.0',
+        retryAttempts: 2,
+      });
+    });
+  }
+});
+
+describe('NvdHttpClient — real HTTP transport safety (redirects and truncated compression)', () => {
+  const realFetch = globalThis.fetch;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function withLoopbackServer(
+    handler: RequestListener,
+    run: () => Promise<void>,
+  ): Promise<void> {
+    const server = createServer(handler);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+      const target = new URL(String(input));
+      return realFetch(`http://127.0.0.1:${port}${target.pathname}${target.search}`, init);
+    });
+    try {
+      await run();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+
+  it('refuses HTTP redirects without following or forwarding apiKey to the redirect target', async () => {
+    const seenPaths: string[] = [];
+    let leakedApiKey: string | string[] | undefined;
+
+    await withLoopbackServer(
+      (req, res) => {
+        seenPaths.push(req.url ?? '');
+        if (req.url?.startsWith('/steal')) {
+          leakedApiKey = req.headers.apikey;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end('{"stolen":true}');
+          return;
+        }
+        res.writeHead(302, { Location: '/steal' });
+        res.end();
+      },
+      async () => {
+        const client = new NvdHttpClient(API_KEY, 5_000);
+        const err = (await settled(client.get('cves/2.0', {}, createMockContext()))) as McpError;
+
+        expect(err).toBeInstanceOf(McpError);
+        expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
+        expect(err.data).toMatchObject({ endpoint: 'cves/2.0', status: 302, retryable: false });
+        expect(seenPaths).toEqual(['/rest/json/cves/2.0']);
+        expect(leakedApiKey).toBeUndefined();
+      },
+    );
+  });
+
+  it('classifies a cut-off compressed 200 stream over real HTTP as retryable nvd_unavailable', async () => {
+    const json = JSON.stringify({ totalResults: 1, vulnerabilities: Array(50).fill({ id: 'x' }) });
+    // Both Bun 1.5 (via fetchWithTimeout manual decoding) and Node 24 reject cut-off zstd;
+    // on Bun 1.5, gzip is also manually decoded and tested on its own wire path below.
+    const fullZstd = zstdCompressSync(Buffer.from(json));
+    const truncatedZstd = fullZstd.subarray(0, Math.floor(fullZstd.length / 2));
+
+    await withLoopbackServer(
+      (_req, res) => {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Content-Encoding': 'zstd',
+          'Content-Length': String(truncatedZstd.length),
+        });
+        res.end(truncatedZstd);
+      },
+      async () => {
+        const client = new NvdHttpClient(API_KEY, 5_000);
+        const err = (await settled(
+          client.get('cves/2.0', {}, createMockContext(), { maxRetries: 0 }),
+        )) as McpError;
+
+        expect(err).toBeInstanceOf(McpError);
+        expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
+        expect(err.data).toMatchObject({
+          reason: 'nvd_unavailable',
+          retryable: true,
+          endpoint: 'cves/2.0',
+          retryAttempts: 1,
+        });
+      },
+    );
+  });
+
+  if ('bun' in process.versions) {
+    it('classifies a cut-off gzipped 200 stream over real HTTP on Bun 1.5 as retryable nvd_unavailable', async () => {
+      const fullGzip = gzipSync(Buffer.from('{"totalResults":1,"vulnerabilities":[]}'));
+      const truncatedGzip = fullGzip.subarray(0, fullGzip.length - 8);
+
+      await withLoopbackServer(
+        (_req, res) => {
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Content-Encoding': 'gzip',
+            'Content-Length': String(truncatedGzip.length),
+          });
+          res.end(truncatedGzip);
+        },
+        async () => {
+          const client = new NvdHttpClient(API_KEY, 5_000);
+          const err = (await settled(
+            client.get('cves/2.0', {}, createMockContext(), { maxRetries: 0 }),
+          )) as McpError;
+
+          expect(err).toBeInstanceOf(McpError);
+          expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
+          expect(err.data).toMatchObject({
+            reason: 'nvd_unavailable',
+            retryable: true,
+            endpoint: 'cves/2.0',
+            retryAttempts: 1,
+          });
+        },
+      );
+    });
+  }
 });
